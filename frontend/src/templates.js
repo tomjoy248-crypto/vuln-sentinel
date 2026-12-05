@@ -1971,6 +1971,66 @@ export const APP_TEMPLATE = `</head>
 
 
 
+<div class="page" id="page-wb">
+  <style>
+    .wb-shell{display:flex;height:calc(100vh - 120px);min-height:520px;gap:12px;padding:12px;box-sizing:border-box}
+    .wb-sidebar{width:240px;flex-shrink:0;background:var(--card,#1e293b);border:1px solid rgba(255,255,255,.08);border-radius:8px;display:flex;flex-direction:column;overflow:hidden}
+    .wb-sidebar-head{padding:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid rgba(255,255,255,.06)}
+    .wb-logo{font-weight:700;font-size:15px}
+    .wb-new-btn{background:#4b6eaf;color:#fff;border:none;border-radius:6px;padding:6px 10px;font-size:12px;cursor:pointer;white-space:nowrap}
+    .wb-session-list{flex:1;overflow-y:auto;padding:6px}
+    .wb-session-item{padding:10px 12px;border-radius:6px;cursor:pointer;margin-bottom:4px;font-size:13px;color:#cbd5e1;word-break:break-all}
+    .wb-session-item:hover{background:rgba(255,255,255,.05)}
+    .wb-session-item.active{background:rgba(75,110,175,.25);color:#fff}
+    .wb-session-item .wb-sess-meta{font-size:11px;color:#64748b;margin-top:3px;display:flex;justify-content:space-between}
+    .wb-session-item .wb-sess-del{opacity:0;color:#f87171}
+    .wb-session-item:hover .wb-sess-del{opacity:1}
+    .wb-tip{padding:10px 12px;font-size:11px;color:#64748b;border-top:1px solid rgba(255,255,255,.06)}
+    .wb-main{flex:1;background:var(--card,#1e293b);border:1px solid rgba(255,255,255,.08);border-radius:8px;display:flex;flex-direction:column;overflow:hidden}
+    .wb-chat{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:12px}
+    .wb-empty{margin:auto;text-align:center;color:#94a3b8;max-width:420px}
+    .wb-empty h3{color:#e5e7eb;margin:0 0 8px}
+    .wb-msg{max-width:82%;display:flex;gap:8px}
+    .wb-msg.user{align-self:flex-end;flex-direction:row-reverse}
+    .wb-avatar{width:30px;height:30px;border-radius:50%;background:#4b6eaf;color:#fff;font-size:12px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+    .wb-msg.user .wb-avatar{background:#0ea5e9}
+    .wb-bubble{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:10px 12px;font-size:14px;line-height:1.6;word-break:break-word;white-space:pre-wrap}
+    .wb-msg.user .wb-bubble{background:rgba(75,110,175,.2)}
+    .wb-bubble code{background:rgba(0,0,0,.3);padding:2px 5px;border-radius:3px;font-size:13px}
+    .wb-bubble pre{background:rgba(0,0,0,.35);padding:10px;border-radius:6px;overflow-x:auto;font-size:12px;margin:6px 0}
+    .wb-tool-card{background:rgba(14,165,233,.08);border:1px solid rgba(14,165,233,.3);border-radius:8px;padding:10px 12px;font-size:13px;color:#bae6fd;margin:6px 0}
+    .wb-tool-card .wb-tool-name{font-weight:700;color:#38bdf8}
+    .wb-composer{border-top:1px solid rgba(255,255,255,.08);padding:10px 12px;background:rgba(0,0,0,.15)}
+    .wb-composer textarea{width:100%;box-sizing:border-box;background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.1);border-radius:8px;color:#e5e7eb;padding:10px;font-size:14px;resize:none;min-height:54px;max-height:160px;font-family:inherit}
+    .wb-composer textarea:focus{outline:none;border-color:#4b6eaf}
+    .wb-composer-bar{display:flex;align-items:center;justify-content:space-between;margin-top:8px}
+    .wb-status{font-size:11px;color:#94a3b8}
+    .wb-send-btn{background:#4b6eaf;color:#fff;border:none;border-radius:6px;padding:7px 20px;font-size:13px;cursor:pointer;font-weight:600}
+    .wb-send-btn:disabled{opacity:.5;cursor:not-allowed}
+    @media(max-width:720px){.wb-sidebar{display:none}.wb-shell{padding:6px}}
+  </style>
+  <div class="wb-shell">
+    <aside class="wb-sidebar">
+      <div class="wb-sidebar-head">
+        <span class="wb-logo">AI 工作台</span>
+        <button class="wb-new-btn" id="wb-new-session">+ 新对话</button>
+      </div>
+      <div class="wb-session-list" id="wb-session-list"></div>
+      <div class="wb-tip">仅对授权目标进行安全测试</div>
+    </aside>
+    <section class="wb-main">
+      <div class="wb-chat" id="wb-chat"></div>
+      <div class="wb-composer">
+        <textarea id="wb-input" placeholder="描述测试目标与授权范围，例如：帮我扫描 example.com"></textarea>
+        <div class="wb-composer-bar">
+          <span class="wb-status" id="wb-status">加载中…</span>
+          <button class="wb-send-btn" id="wb-send">发送</button>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+
 <nav class="bottom-nav">
 
   <button class="nav-item active" data-page="home" onclick="navigateTo('home')">
@@ -2002,6 +2062,14 @@ export const APP_TEMPLATE = `</head>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
 
     <span>工单</span>
+
+  </button>
+
+  <button class="nav-item" data-page="wb" onclick="navigateTo('wb')">
+
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+
+    <span>AI 工作台</span>
 
   </button>
 

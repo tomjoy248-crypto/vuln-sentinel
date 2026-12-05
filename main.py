@@ -14466,6 +14466,667 @@ async def api_ai_chat(request: Request, user: dict = Depends(require_login)) -> 
 
 
 # ============================================================
+# AI 安全工作台：多会话 + 流式聊天 + 工具编排（让 AI 调用扫描器）
+# ============================================================
+
+import re as _wb_re
+
+
+def _wb_now() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _wb_ensure_tables() -> None:
+    conn = get_db()
+    try:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS wb_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                created_at TEXT,
+                updated_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS wb_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT,
+                meta_json TEXT,
+                created_at TEXT
+            );
+            """
+        )
+    finally:
+        conn.close()
+
+
+def _wb_list_sessions(user_id: int) -> list:
+    _wb_ensure_tables()
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            """SELECT s.id, s.title, s.created_at, s.updated_at,
+                      (SELECT content FROM wb_messages m
+                       WHERE m.session_id=s.id AND m.role='user'
+                       ORDER BY m.id DESC LIMIT 1) AS last_msg
+               FROM wb_sessions s WHERE s.user_id=?
+               ORDER BY s.updated_at DESC LIMIT 50""",
+            (user_id,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def _wb_create_session(user_id: int, title: str = "新对话") -> int:
+    _wb_ensure_tables()
+    now = _wb_now()
+    conn = get_db()
+    try:
+        cur = conn.execute(
+            "INSERT INTO wb_sessions (user_id, title, created_at, updated_at) VALUES (?,?,?,?)",
+            (user_id, title or "新对话", now, now),
+        )
+        conn.commit()
+        return cur.lastrowid
+    finally:
+        conn.close()
+
+
+def _wb_rename_session(sid: int, user_id: int, title: str) -> bool:
+    conn = get_db()
+    try:
+        cur = conn.execute(
+            "UPDATE wb_sessions SET title=?, updated_at=? WHERE id=? AND user_id=?",
+            (title or "新对话", _wb_now(), sid, user_id),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def _wb_delete_session(sid: int, user_id: int) -> bool:
+    conn = get_db()
+    try:
+        cur = conn.execute("DELETE FROM wb_sessions WHERE id=? AND user_id=?", (sid, user_id))
+        conn.execute("DELETE FROM wb_messages WHERE session_id=?", (sid,))
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
+def _wb_get_messages(sid: int, user_id: int, limit: int = 30) -> list:
+    conn = get_db()
+    try:
+        own = conn.execute(
+            "SELECT id FROM wb_sessions WHERE id=? AND user_id=?", (sid, user_id)
+        ).fetchone()
+        if not own:
+            return []
+        rows = conn.execute(
+            """SELECT id, role, content, meta_json, created_at FROM wb_messages
+               WHERE session_id=? ORDER BY id DESC LIMIT ?""",
+            (sid, limit),
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["meta"] = json.loads(d.pop("meta_json") or "{}")
+            except Exception:
+                d["meta"] = {}
+                d.pop("meta_json", None)
+            out.append(d)
+        out.reverse()
+        return out
+    finally:
+        conn.close()
+
+
+def _wb_add_message(sid: int, user_id: int, role: str, content: str, meta: dict = None) -> None:
+    conn = get_db()
+    try:
+        conn.execute(
+            """INSERT INTO wb_messages (session_id, user_id, role, content, meta_json, created_at)
+               VALUES (?,?,?,?,?,?)""",
+            (sid, user_id, role, content or "", json.dumps(meta or {}, ensure_ascii=False), _wb_now()),
+        )
+        conn.execute("UPDATE wb_sessions SET updated_at=? WHERE id=?", (_wb_now(), sid))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _wb_get_scan(scan_id: int, user_id: int) -> dict | None:
+    """按 ID 取用户自己的扫描记录（解析 findings_json）。"""
+    conn = get_db()
+    try:
+        row = conn.execute(
+            "SELECT * FROM scans WHERE id=? AND user_id=?", (scan_id, user_id)
+        ).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        for col, key in (("findings_json", "findings"), ("summary_json", "summary")):
+            raw = d.pop(col, None)
+            try:
+                d[key] = json.loads(raw) if raw else []
+            except Exception:
+                d[key] = []
+        return d
+    finally:
+        conn.close()
+
+
+# ---- 工具定义（OpenAI function-calling 格式）----
+_WB_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "start_scan",
+            "description": "对一个目标网站发起安全扫描。仅支持拥有明确授权的目标；演示站点（example.com / iana.org / httpbin.org）无需授权即可扫描。返回 task_id，随后用 check_scan 查询结果。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "目标网址，例如 https://example.com"},
+                    "deep": {"type": "boolean", "description": "是否深度扫描，默认 false"},
+                },
+                "required": ["url"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "check_scan",
+            "description": "查询扫描任务的进度、状态；若已完成则返回评分、风险等级与高危发现摘要。",
+            "parameters": {
+                "type": "object",
+                "properties": {"task_id": {"type": "string", "description": "start_scan 返回的任务 ID"}},
+                "required": ["task_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_scans",
+            "description": "列出当前用户最近的扫描记录（含评分与风险等级）。",
+            "parameters": {
+                "type": "object",
+                "properties": {"limit": {"type": "integer", "description": "返回条数，默认 5"}},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_findings",
+            "description": "获取某次扫描的详细发现清单与每条的修复建议。",
+            "parameters": {
+                "type": "object",
+                "properties": {"scan_id": {"type": "integer", "description": "扫描记录 ID"}},
+                "required": ["scan_id"],
+            },
+        },
+    },
+]
+
+
+def _wb_system_prompt() -> str:
+    return (
+        "你是 Vuln Sentinel 的 AI 安全工作台助手，帮用户完成网站安全体检。\n"
+        "你可以调用工具：start_scan 发起扫描、check_scan 查进度与结果、"
+        "list_scans 看历史、get_findings 看发现详情与修复建议。\n"
+        "规则：\n"
+        "1. 全程中文，先给结论再给细节，简洁专业。\n"
+        "2. 所有数字、发现、评分必须来自工具返回的真实数据，严禁编造。\n"
+        "3. 给出修复建议时优先贴 Nginx 配置片段。\n"
+        "4. 扫描发起后，告诉用户任务 ID，并提示可稍后问「查一下 SCAN-xxx 的进度」。\n"
+        "5. 始终提醒用户：仅对拥有明确授权的目标进行安全测试。\n"
+        "6. 如果用户只是闲聊或提问，不要调用工具，直接回答。"
+    )
+
+
+def _wb_tls_off() -> bool:
+    return os.environ.get("TLS_VERIFY", "true").strip().lower() in ("0", "false", "no", "off")
+
+
+async def _wb_llm_tools(messages: list) -> dict:
+    """非流式调用（带 tools），用于工具决策循环。失败抛 RuntimeError。"""
+    if not settings.llm_enabled or not settings.llm_api_key:
+        raise RuntimeError("LLM 未启用或缺少 API Key")
+    url = settings.llm_base_url.rstrip("/") + "/chat/completions"
+    headers = {"Authorization": f"Bearer {settings.llm_api_key}", "Content-Type": "application/json"}
+    payload = {
+        "model": settings.llm_model,
+        "messages": messages,
+        "tools": _WB_TOOLS,
+        "tool_choice": "auto",
+        "temperature": 0.3,
+        "max_tokens": 900,
+    }
+    async with httpx.AsyncClient(timeout=settings.llm_timeout, verify=not _wb_tls_off()) as client:
+        resp = await client.post(url, headers=headers, json=payload)
+    if resp.status_code >= 400:
+        raise RuntimeError(f"LLM {resp.status_code}: {resp.text[:200]}")
+    return resp.json()
+
+
+async def _wb_llm_stream(messages: list, max_tokens: int = 800):
+    """流式生成内容，逐段 yield。失败抛 RuntimeError。"""
+    if not settings.llm_enabled or not settings.llm_api_key:
+        raise RuntimeError("LLM 未启用或缺少 API Key")
+    url = settings.llm_base_url.rstrip("/") + "/chat/completions"
+    headers = {"Authorization": f"Bearer {settings.llm_api_key}", "Content-Type": "application/json"}
+    payload = {
+        "model": settings.llm_model,
+        "messages": messages,
+        "temperature": 0.3,
+        "max_tokens": max_tokens,
+        "stream": True,
+    }
+    async with httpx.AsyncClient(timeout=settings.llm_timeout, verify=not _wb_tls_off()) as client:
+        async with client.stream("POST", url, headers=headers, json=payload) as resp:
+            if resp.status_code >= 400:
+                body = await resp.aread()
+                raise RuntimeError(f"LLM stream {resp.status_code}: {body[:200]}")
+            async for line in resp.aiter_lines():
+                if not line or not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    obj = json.loads(data)
+                    delta = obj["choices"][0]["delta"]["content"]
+                    if delta:
+                        yield delta
+                except Exception:
+                    continue
+
+
+async def _wb_exec_tool(name: str, args: dict, user_id: int) -> dict:
+    args = args or {}
+    if name == "start_scan":
+        raw_url = (args.get("url") or "").strip()
+        if not raw_url:
+            return {"ok": False, "error": "缺少 url 参数"}
+        if not raw_url.startswith(("http://", "https://")):
+            raw_url = "https://" + raw_url
+        deep = bool(args.get("deep", False))
+        valid, reason, code = validate_scan_target_full(
+            raw_url, user_id=user_id, authorized=False, deep=deep, allowed_demo=True
+        )
+        if not valid:
+            return {
+                "ok": False,
+                "error": reason,
+                "code": code,
+                "url": raw_url,
+                "hint": "该目标不在演示清单内。请前往「扫描」页面勾选「已获授权」后再发起；演示目标可直接扫描：example.com、iana.org、httpbin.org。",
+            }
+
+        async def _scan_fn(scan_url, progress_cb=None, **kwargs):
+            return await _run_scan_task(
+                url=scan_url, user_id=user_id, deep=deep, authorized=False, progress_cb=progress_cb
+            )
+
+        task_id = await _scan_task_manager.submit(
+            url=raw_url,
+            user_id=user_id,
+            depth="deep" if deep else "standard",
+            scan_func=_scan_fn,
+            deep=deep,
+        )
+        return {"ok": True, "task_id": task_id, "url": raw_url, "deep": deep, "status": "pending"}
+
+    if name == "check_scan":
+        task_id = (args.get("task_id") or "").strip()
+        if not task_id:
+            return {"ok": False, "error": "缺少 task_id"}
+        task = _scan_task_manager.get_task(task_id)
+        if not task or task.user_id != user_id:
+            return {"ok": False, "error": "任务不存在或不属于你"}
+        status = _scan_task_manager.get_task_status(task_id)
+        result = status.get("result") or {}
+        out = {
+            "ok": True,
+            "task_id": task_id,
+            "status": status.get("status"),
+            "progress": status.get("progress"),
+            "message": status.get("message"),
+        }
+        if result:
+            findings = result.get("findings", []) or []
+            order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+            top = sorted(
+                findings, key=lambda f: order.get(str(f.get("severity", "low")).lower(), 9)
+            )[:5]
+            out["result"] = {
+                "scan_id": result.get("scan_id"),
+                "score": result.get("score"),
+                "risk_level": result.get("risk_level"),
+                "findings_count": len(findings),
+                "top_findings": [
+                    {"title": f.get("title") or f.get("name"), "severity": f.get("severity")}
+                    for f in top
+                ],
+            }
+        return out
+
+    if name == "list_scans":
+        limit = int(args.get("limit", 5) or 5)
+        items, total = get_scan_history(user_id, limit=max(1, min(limit, 20)))
+        return {
+            "ok": True,
+            "total": total,
+            "scans": [
+                {
+                    "scan_id": s.get("id"),
+                    "url": s.get("url"),
+                    "score": s.get("score"),
+                    "risk_level": s.get("risk_level"),
+                    "created_at": s.get("created_at"),
+                }
+                for s in items
+            ],
+        }
+
+    if name == "get_findings":
+        scan_id = args.get("scan_id")
+        if scan_id is None:
+            return {"ok": False, "error": "缺少 scan_id"}
+        s = _wb_get_scan(int(scan_id), user_id)
+        if not s:
+            return {"ok": False, "error": "扫描记录不存在"}
+        findings = s.get("findings", []) or []
+        order = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+        findings = sorted(
+            findings, key=lambda f: order.get(str(f.get("severity", "low")).lower(), 9)
+        )
+        return {
+            "ok": True,
+            "scan_id": s.get("id"),
+            "url": s.get("url"),
+            "score": s.get("score"),
+            "risk_level": s.get("risk_level"),
+            "findings": [
+                {
+                    "title": f.get("title") or f.get("name"),
+                    "severity": f.get("severity"),
+                    "evidence": str(f.get("evidence") or f.get("description") or "")[:300],
+                    "fix": str(f.get("fix") or f.get("remediation") or "")[:500],
+                }
+                for f in findings[:15]
+            ],
+        }
+
+    return {"ok": False, "error": f"未知工具: {name}"}
+
+
+def _wb_sse(data: dict) -> str:
+    return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def _wb_fallback_intent(message: str) -> tuple:
+    """无 LLM 时的关键字意图识别。返回 (tool_name, args) 或 ('chat', {})。"""
+    m = message
+    tid = _wb_re.search(r"SCAN-[A-Za-z0-9]{8,}", m)
+    if any(k in m for k in ["进度", "状态", "扫完", "结果", "查"]) and tid:
+        return "check_scan", {"task_id": tid.group(0)}
+    if any(k in m for k in ["扫描", "体检", "检测", "scan"]) and ("http" in m or "." in m):
+        url = _wb_re.search(r"https?://[^\s，。、]+|[\w-]+(?:\.[\w-]+)+", m)
+        if url:
+            return "start_scan", {"url": url.group(0)}
+    if any(k in m for k in ["历史", "最近扫描", "我的扫描", "扫描记录", "报告"]):
+        return "list_scans", {}
+    num = _wb_re.search(r"(?:scan_id|记录|第)\s*(\d{1,6})", m, _wb_re.I)
+    if any(k in m for k in ["发现", "漏洞", "详情", "修复"]) and num:
+        return "get_findings", {"scan_id": int(num.group(1))}
+    return "chat", {}
+
+
+def _wb_fallback_text(tool: str, result: dict, user_msg: str) -> str:
+    if tool == "start_scan":
+        if result.get("ok"):
+            return (
+                f"✅ 已为你提交扫描任务：**{result['url']}**\n\n"
+                f"任务 ID：`{result['task_id']}`\n\n"
+                "扫描通常需要 1–3 分钟。完成后你可以问我：\n"
+                f"- 「查一下 {result['task_id']} 的结果」\n"
+                "- 「我最近的扫描」\n\n"
+                "提醒：仅对拥有明确授权的目标进行安全测试。"
+            )
+        return (
+            f"⚠️ 无法扫描 `{result.get('url','')}`：{result.get('error','')}\n\n"
+            f"{result.get('hint','')}"
+        )
+    if tool == "check_scan":
+        if not result.get("ok"):
+            return f"⚠️ {result.get('error')}"
+        st = result.get("status")
+        if st == "done" and result.get("result"):
+            r = result["result"]
+            tops = r.get("top_findings", [])
+            top_lines = "\n".join(
+                f"- {t.get('severity','?').upper()} {t.get('title','')}" for t in tops
+            ) or "（无）"
+            return (
+                f"✅ 扫描完成（{result['task_id']}）\n\n"
+                f"- 评分：**{r.get('score')}**\n"
+                f"- 风险：{r.get('risk_level')}\n"
+                f"- 发现数：{r.get('findings_count')}\n\n"
+                f"高危发现：\n{top_lines}\n\n"
+                f"详细发现可问「查看扫描 {r.get('scan_id')} 的详情」。"
+            )
+        return f"⏳ 任务 {result.get('task_id')} 当前状态：{st}（{result.get('progress',0)}%）— {result.get('message','')}"
+    if tool == "list_scans":
+        scans = result.get("scans", [])
+        if not scans:
+            return "你还没有扫描记录。试着说「扫描 example.com」开始第一次体检。"
+        lines = "\n".join(
+            f"- #{s.get('scan_id')} {s.get('url')} — {s.get('score')}分 / {s.get('risk_level')}"
+            for s in scans
+        )
+        return f"📋 你最近的扫描（共 {result.get('total', len(scans))} 条）：\n\n{lines}"
+    if tool == "get_findings":
+        if not result.get("ok"):
+            return f"⚠️ {result.get('error')}"
+        fs = result.get("findings", [])
+        if not fs:
+            return f"扫描 #{result.get('scan_id')} 没有发现问题，表现不错 👍"
+        lines = []
+        for f in fs:
+            lines.append(f"**{f.get('severity','?').upper()} {f.get('title','')}**\n{f.get('fix','')}")
+        return (
+            f"🔍 扫描 #{result.get('scan_id')}（{result.get('url')}）发现 {len(fs)} 项：\n\n"
+            + "\n\n".join(lines)
+        )
+    return (
+        "👋 我是 Vuln Sentinel AI 工作台助手。你可以这样跟我说：\n"
+        "- 「扫描 example.com」→ 发起一次安全体检\n"
+        "- 「查一下 SCAN-xxx 的进度」→ 看扫描结果\n"
+        "- 「我最近的扫描」→ 列出历史记录\n"
+        "- 「HSTS 怎么修」→ 安全知识问答\n\n"
+        "提醒：仅对拥有明确授权的目标进行安全测试。"
+    )
+
+
+@app.get("/api/wb/sessions")
+async def wb_list_sessions(user: dict = Depends(require_login)) -> dict:
+    return {"success": True, "sessions": _wb_list_sessions(user["user_id"])}
+
+
+@app.post("/api/wb/sessions")
+async def wb_create_session(request: Request, user: dict = Depends(require_login)) -> dict:
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    sid = _wb_create_session(user["user_id"], (body.get("title") or "").strip() or "新对话")
+    return {"success": True, "session_id": sid}
+
+
+@app.patch("/api/wb/sessions/{sid}")
+async def wb_rename_session(sid: int, request: Request, user: dict = Depends(require_login)) -> dict:
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    ok = _wb_rename_session(sid, user["user_id"], (body.get("title") or "").strip())
+    return {"success": ok}
+
+
+@app.delete("/api/wb/sessions/{sid}")
+async def wb_delete_session(sid: int, user: dict = Depends(require_login)) -> dict:
+    return {"success": _wb_delete_session(sid, user["user_id"])}
+
+
+@app.get("/api/wb/sessions/{sid}/messages")
+async def wb_get_messages(sid: int, user: dict = Depends(require_login)) -> dict:
+    msgs = _wb_get_messages(sid, user["user_id"])
+    if not msgs and not _wb_session_owned(sid, user["user_id"]):
+        raise HTTPException(404, "会话不存在")
+    return {"success": True, "messages": msgs}
+
+
+def _wb_session_owned(sid: int, user_id: int) -> bool:
+    conn = get_db()
+    try:
+        return bool(
+            conn.execute(
+                "SELECT 1 FROM wb_sessions WHERE id=? AND user_id=?", (sid, user_id)
+            ).fetchone()
+        )
+    finally:
+        conn.close()
+
+
+@app.post("/api/wb/chat")
+async def wb_chat(request: Request, user: dict = Depends(require_login)):
+    """AI 工作台流式聊天：支持工具编排（让 AI 调用扫描器）。"""
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(400, "JSON 解析失败")
+    user_id = user["user_id"]
+    message = (body.get("message") or "").strip()
+    if not message:
+        raise HTTPException(400, "消息不能为空")
+
+    session_id = body.get("session_id")
+    if not session_id:
+        session_id = _wb_create_session(user_id, message[:20] or "新对话")
+    elif not _wb_session_owned(int(session_id), user_id):
+        raise HTTPException(404, "会话不存在")
+    session_id = int(session_id)
+    _wb_add_message(session_id, user_id, "user", message)
+
+    client_ip = get_client_ip(request)
+    if not await limiter_ai.is_allowed(client_ip):
+        async def _rate_limit():
+            yield _wb_sse({"type": "error", "message": "调用太频繁，请稍后再试"})
+            yield _wb_sse({"type": "done", "llm": False})
+        return StreamingResponse(_rate_limit(), media_type="text/event-stream")
+
+    async def generate():
+        yield _wb_sse({"type": "session", "session_id": session_id})
+        history = _wb_get_messages(session_id, user_id, limit=14)
+        messages = [{"role": "system", "content": _wb_system_prompt()}]
+        for h in history:
+            if h["role"] in ("user", "assistant") and h.get("content"):
+                messages.append({"role": h["role"], "content": h["content"]})
+
+        llm_enabled = bool(settings.llm_enabled and settings.llm_api_key)
+        full = ""
+        llm_used = False
+        tool_used = None
+
+        if not llm_enabled:
+            # 降级：关键字意图 + 模板
+            tool, args = _wb_fallback_intent(message)
+            if tool != "chat":
+                tool_used = tool
+                try:
+                    result = await _wb_exec_tool(tool, args, user_id)
+                except Exception as e:
+                    result = {"ok": False, "error": str(e)[:200]}
+                yield _wb_sse({"type": "tool", "tool": tool, "args": args, "result": result})
+                full = _wb_fallback_text(tool, result, message)
+            else:
+                full = _wb_fallback_text("chat", {}, message)
+            for i in range(0, len(full), 24):
+                yield _wb_sse({"type": "delta", "text": full[i:i + 24]})
+        else:
+            try:
+                # 工具决策循环（非流式），最多 3 轮
+                for _ in range(3):
+                    resp = await _wb_llm_tools(messages)
+                    llm_used = True
+                    msg = resp["choices"][0]["message"]
+                    tool_calls = msg.get("tool_calls")
+                    if not tool_calls:
+                        # 最终回答：流式输出
+                        messages.append({"role": "assistant", "content": msg.get("content") or ""})
+                        break
+                    messages.append(
+                        {
+                            "role": "assistant",
+                            "content": msg.get("content") or "",
+                            "tool_calls": tool_calls,
+                        }
+                    )
+                    for tc in tool_calls:
+                        fn = tc["function"]["name"]
+                        try:
+                            args = json.loads(tc["function"].get("arguments") or "{}")
+                        except Exception:
+                            args = {}
+                        tool_used = fn
+                        yield _wb_sse({"type": "tool", "tool": fn, "args": args, "status": "running"})
+                        try:
+                            result = await _wb_exec_tool(fn, args, user_id)
+                        except Exception as e:
+                            result = {"ok": False, "error": str(e)[:200]}
+                        yield _wb_sse({"type": "tool", "tool": fn, "args": args, "result": result})
+                        messages.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": tc["id"],
+                                "content": json.dumps(result, ensure_ascii=False),
+                            }
+                        )
+                # 生成最终答案：若上一轮已拿到完整文本则直接打字机输出（省一次调用），
+                # 否则流式生成（工具结果需要被组织进回答时走这里）。
+                last_content = ""
+                if messages and messages[-1].get("role") == "assistant":
+                    last_content = messages[-1].get("content") or ""
+                if last_content and not tool_calls:
+                    full = last_content
+                    for i in range(0, len(full), 24):
+                        yield _wb_sse({"type": "delta", "text": full[i:i + 24]})
+                else:
+                    async for delta in _wb_llm_stream(messages, max_tokens=800):
+                        full += delta
+                        yield _wb_sse({"type": "delta", "text": delta})
+            except Exception as e:
+                yield _wb_sse({"type": "error", "message": str(e)[:200]})
+                if not full:
+                    full = f"（AI 请求失败：{str(e)[:120]}）"
+
+        _wb_add_message(session_id, user_id, "assistant", full, {"llm_used": llm_used, "tool": tool_used})
+        yield _wb_sse({"type": "done", "llm": llm_used})
+
+    return StreamingResponse(generate(), media_type="text/event-stream")
+
+
+# ============================================================
 # Vuln Sentinel 进化模块 4：协作 — 团队、角色、评论
 # ============================================================
 def _init_team_tables():

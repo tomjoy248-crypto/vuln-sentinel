@@ -1,5 +1,14 @@
 # 更新日志
 
+## [Unreleased]
+
+### 新增 - AI 安全工作台
+- 新增「AI 工作台」页面：多会话聊天界面（左侧会话列表 + 右侧流式对话），支持新建、切换、重命名、删除会话。
+- AI 助手可调用工具编排扫描器：`start_scan`（发起扫描）、`check_scan`（查询进度与结果）、`list_scans`（历史记录）、`get_findings`（发现详情与修复建议），通过 OpenAI 兼容的 function-calling 实现。
+- 聊天回复采用 SSE 流式输出；未配置 LLM Key 时自动降级为关键字意图 + 模板回复，仍可发起扫描。
+- 工具调用在对话中渲染为动作卡片（展示工具名、参数与结果摘要，如 task_id、评分、风险等级）。
+- 合规：`start_scan` 复用 `validate_scan_target_full`，非授权目标直接拒绝并引导至扫描页完成授权声明，演示目标（example.com / iana.org / httpbin.org）可直接扫描。
+
 ## [12.0.2] - 2026-10-19
 
 ### 修复
