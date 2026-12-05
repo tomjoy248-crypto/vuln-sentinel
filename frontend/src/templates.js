@@ -2031,6 +2031,60 @@ export const APP_TEMPLATE = `</head>
   </div>
 </div>
 
+<div class="page" id="page-surface">
+  <style>
+    .sf-wrap{max-width:960px;margin:0 auto;padding:16px}
+    .sf-card{background:var(--card,#1e293b);border:1px solid rgba(255,255,255,.08);border-radius:10px;padding:16px;margin-bottom:14px}
+    .sf-title{font-size:16px;font-weight:700;margin:0 0 4px}
+    .sf-desc{font-size:12px;color:#94a3b8;margin:0 0 14px;line-height:1.6}
+    .sf-row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
+    .sf-field{flex:1;min-width:240px}
+    .sf-field label{display:block;font-size:12px;color:#cbd5e1;margin-bottom:5px}
+    .sf-field input{width:100%;box-sizing:border-box;background:rgba(0,0,0,.25);border:1px solid rgba(255,255,255,.12);border-radius:7px;color:#e5e7eb;padding:9px 11px;font-size:13px}
+    .sf-field input:focus{outline:none;border-color:#4b6eaf}
+    .sf-check{display:flex;align-items:center;gap:6px;font-size:12px;color:#cbd5e1;margin-top:10px}
+    .sf-btn{background:#4b6eaf;color:#fff;border:none;border-radius:7px;padding:9px 20px;font-size:13px;font-weight:600;cursor:pointer}
+    .sf-btn:disabled{opacity:.5;cursor:not-allowed}
+    .sf-status{font-size:12px;color:#94a3b8;margin-top:8px;min-height:16px}
+    .sf-grid{display:grid;grid-template-columns:1fr;gap:14px}
+    @media(min-width:760px){.sf-grid{grid-template-columns:1fr 1fr}}
+    .sf-section h4{margin:0 0 8px;font-size:13px;color:#e5e7eb;display:flex;justify-content:space-between;align-items:center}
+    .sf-section h4 .cnt{font-size:11px;color:#94a3b8;font-weight:400}
+    .sf-list{max-height:240px;overflow-y:auto;font-size:12px}
+    .sf-row-item{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.05);color:#cbd5e1}
+    .sf-tag{font-size:10px;padding:1px 6px;border-radius:4px;background:rgba(14,165,233,.15);color:#38bdf8;white-space:nowrap}
+    .sf-tag.open{background:rgba(115,201,144,.15);color:#73c990}
+    .sf-empty{text-align:center;color:#64748b;font-size:12px;padding:16px}
+  </style>
+  <div class="sf-wrap">
+    <div class="sf-card">
+      <h2 class="sf-title">攻击面测绘</h2>
+      <p class="sf-desc">对授权目标的子域、开放端口、服务指纹与敏感路径做轻量主动探测，帮助梳理暴露面。非演示目标需勾选授权确认。</p>
+      <div class="sf-row">
+        <div class="sf-field">
+          <label>目标 URL</label>
+          <input id="sf-url" placeholder="https://example.com" />
+        </div>
+        <div class="sf-field" style="flex:0 0 auto">
+          <button class="sf-btn" id="sf-run">开始测绘</button>
+        </div>
+      </div>
+      <label class="sf-check"><input type="checkbox" id="sf-auth" /> 我已获得该目标的书面授权，允许进行主动探测</label>
+      <div class="sf-status" id="sf-status"></div>
+    </div>
+    <div id="sf-result" style="display:none">
+      <div class="sf-card">
+        <div class="sf-grid">
+          <div class="sf-section"><h4>子域发现 <span class="cnt" id="sf-cnt-sub"></span></h4><div class="sf-list" id="sf-sub"></div></div>
+          <div class="sf-section"><h4>开放端口 <span class="cnt" id="sf-cnt-port"></span></h4><div class="sf-list" id="sf-port"></div></div>
+          <div class="sf-section"><h4>敏感路径 <span class="cnt" id="sf-cnt-path"></span></h4><div class="sf-list" id="sf-path"></div></div>
+          <div class="sf-section"><h4>服务指纹</h4><div class="sf-list" id="sf-fp"></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
 <nav class="bottom-nav">
 
   <button class="nav-item active" data-page="home" onclick="navigateTo('home')">
@@ -2070,6 +2124,14 @@ export const APP_TEMPLATE = `</head>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
 
     <span>AI 工作台</span>
+
+  </button>
+
+  <button class="nav-item" data-page="surface" onclick="navigateTo('surface')">
+
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="12 2 22 8.5 22 15.5 12 22 2 15.5 2 8.5 12 2"/><line x1="12" y1="2" x2="12" y2="22"/><line x1="2" y1="12" x2="22" y2="12"/></svg>
+
+    <span>攻击面</span>
 
   </button>
 

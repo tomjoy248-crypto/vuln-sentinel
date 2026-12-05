@@ -9,6 +9,17 @@
 - 工具调用在对话中渲染为动作卡片（展示工具名、参数与结果摘要，如 task_id、评分、风险等级）。
 - 合规：`start_scan` 复用 `validate_scan_target_full`，非授权目标直接拒绝并引导至扫描页完成授权声明，演示目标（example.com / iana.org / httpbin.org）可直接扫描。
 
+### 新增 - PoC 一键验证
+- 扫描结果详情新增「🔬 PoC 验证」按钮：对单条漏洞复用交叉验证引擎（`cross_validator`）做多技术验证（如 SQLi 的错误回显 + 时间延迟 + 布尔差异），验证完成后回写 `verification_score`、`verification_status` 与证据链到扫描记录。
+- 详情页「可信度与证据等级」区新增「验证证据链」展示：每项技术标注 ✓/✗ 与细节，并显示验证结论。
+- 后端新增 `POST /api/finding/verify-poc`；仓库层新增 `update_scan_findings` 用于持久化验证结果；验证器异常时降级返回错误且不回写。
+
+### 新增 - 攻击面测绘
+- 新增「攻击面」页面：对授权目标执行子域枚举（crt.sh 被动 + 字典 DNS 主动）、常见端口扫描、Web 服务指纹识别（Server/标题/状态码）与敏感路径探测。
+- 后端新增模块 `app/services/attack_surface.py` 与端点 `POST /api/attack-surface/scan`，复用 `validate_scan_target_full` 作为授权闸门——演示目标放行，非演示目标须声明授权。
+- 所有探测严格限速与超时，被动信息源失败时静默跳过，避免对目标造成压力。
+- 合规边界：测绘与 PoC 验证均为「证明型」能力（给出证据、不获取 shell、不做持久化/横向移动），定位为授权渗透测试辅助工具，而非远控武器。
+
 ## [12.0.2] - 2026-10-19
 
 ### 修复

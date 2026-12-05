@@ -12,6 +12,18 @@ from fastapi.testclient import TestClient
 import main as M
 
 
+@pytest.fixture(autouse=True)
+def _force_llm_disabled():
+    """wb 测试依赖未启用 LLM 的降级路径；防止其它测试污染全局 settings 单例。"""
+    prev_enabled = M.settings.llm_enabled
+    prev_key = M.settings.llm_api_key
+    M.settings.llm_enabled = False
+    M.settings.llm_api_key = ""
+    yield
+    M.settings.llm_enabled = prev_enabled
+    M.settings.llm_api_key = prev_key
+
+
 @pytest.fixture
 def client():
     return TestClient(M.app)

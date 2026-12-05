@@ -530,6 +530,7 @@ from app.repositories.scan_repository import (
     get_scan_history,
     get_scan_trend,
     save_scan,
+    update_scan_findings,
 )
 from app.repositories.ticket_repository import (
     auto_create_fix_tickets,
@@ -545,8 +546,10 @@ from app.services import credits_service, vuln_intel_service
 from app.services.cve_sources import get_aggregator
 from app.services.scan_queue import ScanTask as RedisScanTask
 from app.services.scan_queue import get_scan_queue, init_scan_queue
+from app.services.attack_surface import run_attack_surface
 from app.services.scan_service import run_plugin_scan
 from app.verification import ScanDiffEngine
+from app.verification.cross_validator import CrossValidator
 from constants import (
     ALLOWED_INTERNAL_HOSTS,
     CMD_EXEC_SIGNATURES,
@@ -592,6 +595,8 @@ from models import (
     SimulateFixRequest,
     SRCReportExportRequest,
     VerifyFixRequest,
+    VerifyPocRequest,
+    AttackSurfaceRequest,
     VerifyReproduceRequest,
     VerifyRequest,
 )
@@ -12640,6 +12645,81 @@ async def api_verify_reproduce(
     except Exception as e:
         logger.warning("verify-reproduce failed: %s", e)
         return {"success": False, "error": str(e)}
+
+
+@app.post("/api/finding/verify-poc")
+async def api_finding_verify_poc(
+    req: VerifyPocRequest, user: dict = Depends(require_login)
+) -> dict:
+    """对单条 finding 执行深度 PoC 验证。
+
+    复用交叉验证引擎（cross_validator）对目标漏洞做多技术验证，
+    回写 verification_score / verification_status / 证据链到扫描记录，
+    并返回验证结果供前端即时展示。仅作用于用户本人的扫描记录。
+    """
+    scan = get_scan_by_id(req.scan_id, user["user_id"])
+    if not scan:
+        raise HTTPException(404, "扫描记录不存在")
+    findings = scan.get("findings")
+    if findings is None:
+        findings = json.loads(scan.get("findings_json") or "[]")
+    idx = next(
+        (i for i, f in enumerate(findings) if f.get("id") == req.finding_id), -1
+    )
+    if idx < 0:
+        raise HTTPException(404, "Finding 不存在")
+    target = findings[idx]
+
+    try:
+        validator = CrossValidator()
+        enriched = await validator.validate_finding_batch([target])
+        verified_finding = enriched[0] if enriched else dict(target)
+    except Exception as e:
+        logger.warning("verify-poc failed for finding %s: %s", req.finding_id, e)
+        return {"success": False, "error": f"验证执行失败：{e}"}
+
+    # 扁平化验证技术名称，兼容前端现有展示字段
+    meta = verified_finding.get("verification_metadata") or {}
+    techniques = meta.get("techniques") or []
+    verified_finding["verification_techniques"] = [
+        t.get("name", "") for t in techniques if isinstance(t, dict) and t.get("name")
+    ]
+
+    findings[idx] = verified_finding
+    if not update_scan_findings(req.scan_id, findings):
+        return {"success": False, "error": "验证结果持久化失败"}
+
+    return {
+        "success": True,
+        "verified": bool(verified_finding.get("verified", False)),
+        "verification_score": int(verified_finding.get("verification_score", 0) or 0),
+        "verification_status": verified_finding.get("verification_status", "suspected"),
+        "techniques": techniques,
+        "summary": meta.get("summary", ""),
+        "finding": verified_finding,
+    }
+
+
+@app.post("/api/attack-surface/scan")
+async def api_attack_surface_scan(
+    req: AttackSurfaceRequest, user: dict = Depends(require_login)
+) -> dict:
+    """对授权目标执行攻击面测绘（子域 / 端口 / 服务指纹 / 敏感路径）。
+
+    合规：复用 validate_scan_target_full 闸门，演示目标放行，
+    非演示目标必须声明已授权（authorized=True）。
+    """
+    ok, reason, code = validate_scan_target_full(
+        req.url, user["user_id"], authorized=req.authorized, allowed_demo=True
+    )
+    if not ok:
+        raise HTTPException(403, f"目标校验未通过：{reason}（{code}）")
+    try:
+        surface = await run_attack_surface(req.url)
+    except Exception as e:
+        logger.warning("attack-surface scan failed: %s", e)
+        return {"success": False, "error": str(e)}
+    return {"success": True, "surface": surface}
 
 
 @app.get("/api/stats/history")

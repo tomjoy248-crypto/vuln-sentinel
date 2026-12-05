@@ -2,7 +2,7 @@
 
 import { escapeHtml, escapeAttr, getScoreColor, getScoreGradient, getRiskColor, getRiskClass, formatDate, copyToClipboard } from '../utils.js';
 import { showToast } from '../components/Toast.js';
-import { exportSRCReport, verifyReproduce, findingFeedback, createTicket, isLoggedIn } from '../api.js';
+import { exportSRCReport, verifyReproduce, verifyPoc, findingFeedback, createTicket, isLoggedIn } from '../api.js';
 
 const navigateTo = (...args) => typeof window.navigateTo === 'function' && window.navigateTo(...args);
 
@@ -636,8 +636,22 @@ function renderFindingDetail(finding, index) {
       const vColor = finding.verification_score >= 80 ? '#73c990' : finding.verification_score >= 60 ? '#f0a732' : '#c75450';
       html += `<div class="src-kv"><span class="src-k">验证得分</span><span class="src-v" style="color:${vColor}">${finding.verification_score}/100</span></div>`;
     }
-    if (finding.verification_techniques && finding.verification_techniques.length > 0) {
+    const _vm = finding.verification_metadata || {};
+    const _techs = Array.isArray(_vm.techniques) ? _vm.techniques : [];
+    if (_techs.length > 0) {
+      let _chain = '<div style="margin-top:4px">';
+      _techs.forEach((t) => {
+        const _ok = !!(t && t.passed);
+        const _note = (t && (t.note || t.detail)) || '';
+        _chain += `<div style="font-size:12px;color:var(--text-secondary);line-height:1.9"><span style="color:${_ok ? '#73c990' : '#c75450'};font-weight:700;margin-right:4px">${_ok ? '✓' : '✗'}</span>${escapeHtml((t && t.name) || '未命名技术')}${_note ? ` <span style="color:var(--text-tertiary)">— ${escapeHtml(_note)}</span>` : ''}</div>`;
+      });
+      _chain += '</div>';
+      html += `<div class="src-kv"><span class="src-k">验证证据链</span><span class="src-v">${_chain}</span></div>`;
+    } else if (finding.verification_techniques && finding.verification_techniques.length > 0) {
       html += `<div class="src-kv"><span class="src-k">验证技术</span><span class="src-v">${escapeHtml(finding.verification_techniques.join(', '))}</span></div>`;
+    }
+    if (_vm.summary) {
+      html += `<div class="src-kv"><span class="src-k">验证结论</span><span class="src-v" style="color:var(--text-primary)">${escapeHtml(_vm.summary)}</span></div>`;
     }
     if (finding.fp_reasons && finding.fp_reasons.length > 0) {
       html += `<div class="src-fp-reasons"><ul>${finding.fp_reasons.map(r => `<li>${escapeHtml(r)}</li>`).join('')}</ul></div>`;
@@ -737,6 +751,7 @@ function renderFindingDetail(finding, index) {
   // 操作按钮
   if (_currentScanId && isLoggedIn()) {
     html += `<div class="src-detail-actions">
+      <button class="src-action-btn verify" data-action="poc" data-finding-id="${escapeAttr(finding.id || '')}" title="用多技术交叉验证确认该漏洞是否真实可利用，并给出证据链">🔬 PoC 验证</button>
       <button class="src-action-btn verify" data-action="verify" data-finding-id="${escapeAttr(finding.id || '')}" title="重新请求目标并尝试验证是否仍可复现">复测验证</button>
       <button class="src-action-btn false-positive" data-action="fp" data-finding-id="${escapeAttr(finding.id || '')}" title="如果你判断该项不是实际漏洞，可标记为误报或观察项">标记复核</button>
       <button class="src-action-btn confirm" data-action="confirm" data-finding-id="${escapeAttr(finding.id || '')}" title="如果你确认该项真实存在，可标记为有效漏洞并进入修复流程">确认有效</button>
@@ -1020,7 +1035,8 @@ async function onExportSRCReport() {
 }
 
 async function onFindingAction(e) {
-  const btn = e.currentTarget;
+  // 事件委托在结果容器上，e.currentTarget 是容器而非按钮，需用 closest 找到实际按钮
+  const btn = e.target.closest('.src-action-btn') || e.currentTarget;
   const action = btn.dataset.action;
   const findingId = btn.dataset.findingId;
   const finding = _currentFindings.find((f) => f.id === findingId);
@@ -1041,6 +1057,35 @@ async function onFindingAction(e) {
       showToast('验证请求失败');
     } finally {
       btn.textContent = '验证复现';
+      btn.disabled = false;
+    }
+    return;
+  }
+
+  if (action === 'poc') {
+    btn.textContent = '验证中...';
+    btn.disabled = true;
+    try {
+      const res = await verifyPoc({ scan_id: _currentScanId, finding_id: findingId });
+      if (res && res.success) {
+        const idx = _currentFindings.findIndex((f) => f.id === findingId);
+        if (idx >= 0 && res.finding) { _currentFindings[idx] = res.finding; }
+        const st = res.verification_status;
+        const stText = st === 'confirmed' ? '已确认可利用' : st === 'probable' ? '高度可疑（建议人工确认）' : '证据不足，建议人工复核';
+        showToast(`PoC 验证完成：${stText}（得分 ${res.verification_score}/100）`);
+        const detail = document.getElementById('src-detail-panel');
+        if (detail) {
+          const cur = idx >= 0 ? _currentFindings[idx] : finding;
+          detail.innerHTML = renderFindingDetail(cur, idx >= 0 ? idx : _selectedIndex);
+          bindFindingListEvents();
+        }
+      } else {
+        showToast('验证失败：' + (res && res.error ? res.error : '未知错误'));
+      }
+    } catch (e) {
+      showToast('验证请求失败');
+    } finally {
+      btn.textContent = '🔬 PoC 验证';
       btn.disabled = false;
     }
     return;

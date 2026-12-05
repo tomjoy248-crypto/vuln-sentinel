@@ -272,6 +272,20 @@ class VerifyReproduceRequest(BaseModel):
     url: str
 
 
+class VerifyPocRequest(BaseModel):
+    """对单个 finding 触发深度 PoC 验证（多技术交叉验证 + 证据链回写）。"""
+
+    scan_id: int
+    finding_id: str
+
+
+class AttackSurfaceRequest(BaseModel):
+    """攻击面测绘请求。"""
+
+    url: str
+    authorized: bool = False
+
+
 # ---------- 扫描响应模型 ----------
 
 

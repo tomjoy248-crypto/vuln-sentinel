@@ -333,6 +333,7 @@ export function exportSRCReport(body) {
   });
 }
 export function verifyReproduce(body) { return apiPost('/api/finding/verify-reproduce', body); }
+export function verifyPoc(body) { return apiPost('/api/finding/verify-poc', body); }
 export function findingFeedback(body) { return apiPost('/api/finding/feedback', body); }
 export function listFindingFeedback(scanId) {
   return apiGet('/api/finding/feedback?scan_id=' + encodeURIComponent(scanId));

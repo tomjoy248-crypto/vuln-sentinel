@@ -8,6 +8,7 @@ import { addAsset } from './pages/assets.js';
 import { updateUserCredits, loadCreditsUsage } from './pages/profile.js';
 import { init as initBillingPage, loadBillingPage } from './pages/billing.js';
 import { init as initWb } from './pages/wb.js';
+import { init as initSurface } from './pages/surface.js';
 import { API_BASE, parseJsonResponse, publicConfig, setRole } from './api.js';
 
 let lastFixerResult = null;
@@ -657,6 +658,7 @@ function navigateTo(page) {
   if (page === 'evolution') loadEvolution();
   if (page === 'billing') loadBillingPage();
   if (page === 'wb') initWb();
+  if (page === 'surface') initSurface();
   if (page === 'audit' && typeof window.fillAuditTargetFromScan === 'function') window.fillAuditTargetFromScan();
   } catch (e) {
     console.error('navigateTo error:', e);

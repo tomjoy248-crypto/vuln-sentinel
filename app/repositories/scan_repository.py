@@ -178,3 +178,20 @@ def delete_scan_history(user_id: int) -> int:
         return cur.rowcount
     finally:
         conn.close()
+
+
+def update_scan_findings(scan_id: int, findings: list[dict[str, Any]]) -> bool:
+    """回写某条扫描的 findings（用于单条 PoC 验证后持久化验证结果）。
+
+    返回是否更新成功（记录存在且归属校验由调用方负责）。
+    """
+    conn = get_db()
+    try:
+        cur = conn.execute(
+            "UPDATE scans SET findings_json=?, findings_count=? WHERE id=?",
+            (json.dumps(findings, ensure_ascii=False), len(findings), scan_id),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
