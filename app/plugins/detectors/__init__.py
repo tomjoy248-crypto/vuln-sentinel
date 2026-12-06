@@ -2,12 +2,23 @@
 
 from __future__ import annotations
 
+from app.plugins.detectors.auth_token import JWTSecurityDetector
 from app.plugins.detectors.business import (
     APIAuthMissingDetector,
     AuthWeaknessDetector,
     BruteforceProtectionDetector,
     ClickjackingDetector,
     SensitiveConfigExposureDetector,
+)
+from app.plugins.detectors.modern_web import (
+    GraphQLSecurityDetector,
+    HostHeaderInjectionDetector,
+    NoSQLInjectionDetector,
+)
+from app.plugins.detectors.protocol import (
+    PrototypePollutionDetector,
+    RequestSmugglingDetector,
+    WebSocketSecurityDetector,
 )
 from app.plugins.detectors.src_adapter import (
     BrokenAccessControlDetector,
@@ -52,4 +63,11 @@ __all__ = [
     "CommandInjectionDetector",
     "PathTraversalDetector",
     "DeserializationDetector",
+    "JWTSecurityDetector",
+    "GraphQLSecurityDetector",
+    "HostHeaderInjectionDetector",
+    "NoSQLInjectionDetector",
+    "WebSocketSecurityDetector",
+    "RequestSmugglingDetector",
+    "PrototypePollutionDetector",
 ]
