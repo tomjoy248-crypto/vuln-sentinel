@@ -5,6 +5,8 @@ SRC 漏洞报告生成模块
 支持 Markdown / JSON / HTML 等多种输出格式。
 """
 
+from app.core.version import VERSION
+
 from .generator import (
     generate_executive_summary,
     generate_finding_detail,
@@ -31,4 +33,4 @@ __all__ = [
     "VulnerabilityReportItem",
 ]
 
-__version__ = "12.0.2"
+__version__ = VERSION

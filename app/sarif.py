@@ -12,6 +12,8 @@ import logging
 from datetime import datetime
 from typing import Any
 
+from app.core.version import VERSION
+
 logger = logging.getLogger("vuln_sentinel.sarif")
 
 _SEVERITY_TO_SARIF_LEVEL = {
@@ -168,7 +170,7 @@ def _build_sarif_rules(findings: list[dict]) -> tuple[list[dict], dict[str, int]
 def export_to_sarif(
     scan_data: dict,
     tool_name: str = "Vuln Sentinel",
-    tool_version: str = "12.0.2",
+    tool_version: str = VERSION,
 ) -> dict:
     """将扫描结果导出为 SARIF 2.1.0 格式。"""
 

@@ -15,6 +15,8 @@ import os
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.core.version import BUILD_TIME, VERSION
+
 
 class AppSettings(BaseSettings):
     """应用配置，支持 .env 文件与环境变量覆盖。
@@ -31,8 +33,8 @@ class AppSettings(BaseSettings):
 
     # --- 基础信息 ---
     app_title: str = "Vuln Sentinel"
-    app_version: str = "12.0.2"
-    build_time: str = "2026-10-19"
+    app_version: str = VERSION
+    build_time: str = BUILD_TIME
     port: int = 8000
     # Bind locally by default; production deployments must explicitly opt into
     # a public interface with HOST=0.0.0.0.

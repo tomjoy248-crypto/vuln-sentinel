@@ -30,6 +30,8 @@
 
 from __future__ import annotations
 
+from app.core.version import VERSION
+
 from app.benchmark.reporter import generate_html_report, generate_json_report
 from app.benchmark.runner import (
     BenchmarkReport,
@@ -63,4 +65,4 @@ __all__ = [
     "generate_json_report",
 ]
 
-__version__ = "12.0.2"
+__version__ = VERSION

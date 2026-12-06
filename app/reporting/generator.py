@@ -9,6 +9,8 @@ import json
 from datetime import datetime
 from typing import Any
 
+from app.core.version import VERSION
+
 from .models import (
     ReportFormat,
     ScanExecutiveSummary,
@@ -160,7 +162,7 @@ def _build_summary_from_scan_data(scan_data: dict[str, Any]) -> ScanExecutiveSum
         ),
         scanner_version=summary_data.get(
             "scanner_version",
-            scan_data.get("scanner_version", "vuln-sentinel/12.0.2"),
+            scan_data.get("scanner_version", f"vuln-sentinel/{VERSION}"),
         ),
     )
 
