@@ -623,7 +623,7 @@ class Settings(AppSettings):
     """应用配置，支持 .env 文件与环境变量覆盖。"""
 
     app_title: str = "Vuln Sentinel"
-    app_version: str = "12.0.2"
+    app_version: str = "12.1.0"
     build_time: str = "2026-10-19"
     port: int = int(os.environ.get("PORT", "8000"))
     host: str = "127.0.0.1"
