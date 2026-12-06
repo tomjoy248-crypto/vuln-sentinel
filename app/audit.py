@@ -101,37 +101,40 @@ def get_audit_logs(
         where_parts = []
         params: list[Any] = []
         if user_id is not None:
-            where_parts.append("user_id = ?")
+            where_parts.append("a.user_id = ?")
             params.append(user_id)
         if action:
-            where_parts.append("action = ?")
+            where_parts.append("a.action = ?")
             params.append(action)
         if resource_type:
-            where_parts.append("resource_type = ?")
+            where_parts.append("a.resource_type = ?")
             params.append(resource_type)
         if resource_id:
-            where_parts.append("resource_id LIKE ?")
+            where_parts.append("a.resource_id LIKE ?")
             params.append(f"%{resource_id}%")
         if username:
             where_parts.append("u.username LIKE ?")
             params.append(f"%{username}%")
         if status:
-            where_parts.append("json_extract(details_json, '$.status') = ?")
+            where_parts.append("json_extract(a.details_json, '$.status') = ?")
             params.append(status)
         if start_at:
-            where_parts.append("created_at >= ?")
+            where_parts.append("a.created_at >= ?")
             params.append(start_at)
         if end_at:
-            where_parts.append("created_at <= ?")
+            where_parts.append("a.created_at <= ?")
             params.append(end_at)
         where_clause = "WHERE " + " AND ".join(where_parts) if where_parts else ""
-        sql = f"""SELECT id, user_id, action, resource_type, resource_id,
-                         details_json, client_ip, request_id, created_at,
+        # 所有列都必须带表别名：users 同样有 id / created_at，不限定表名时
+        # SQLite 直接报 "ambiguous column name: id"，查询失败被 except 吞掉，
+        # 表现为审计日志页永远是空的。
+        sql = f"""SELECT a.id, a.user_id, a.action, a.resource_type, a.resource_id,
+                         a.details_json, a.client_ip, a.request_id, a.created_at,
                          u.username AS username
-                  FROM audit_logs
-                  LEFT JOIN users u ON u.id = audit_logs.user_id
+                  FROM audit_logs a
+                  LEFT JOIN users u ON u.id = a.user_id
                   {where_clause}
-                  ORDER BY created_at DESC
+                  ORDER BY a.created_at DESC
                   LIMIT ? OFFSET ?"""  # nosec B608 - where_clause 由硬编码列名构建，值通过参数化查询传递
         params.extend([limit, offset])
         rows = conn.execute(sql, params).fetchall()

@@ -626,26 +626,45 @@ def test_webhook_unknown_provider_returns_400():
 
 
 def test_alipay_webhook_mock_fulfills_order():
-    """ALIPAY_MOCK=true 时支付宝回调可幂等完成订单。"""
-    os.environ["ALIPAY_MOCK"] = "true"
+    """支付宝订单可被 mock 回调完成到账，重复通知幂等。"""
+    # 建单阶段必须保持非 mock，否则订单在下单瞬间就会自动到账，
+    # 回调这条链路就测不到了。清掉外部环境可能存在的残留。
+    os.environ.pop("ALIPAY_MOCK", None)
     try:
         _, _, token = _register_unique(prefix="wh")
         headers = {"Authorization": f"Bearer {token}"}
-        plan_id = _get_first_plan_id()
+        plan = client.get("/api/billing/plans").json()["data"]["plans"][0]
+
+        # 注意 provider 必须是 alipay：回调会校验订单渠道，用 mock 建单再发
+        # 支付宝回调会被正确地拒绝（400），那不是可被回调完成的订单。
         order = client.post(
             "/api/billing/order",
-            json={"plan_id": plan_id, "provider": "mock"},
+            json={"plan_id": plan["id"], "provider": "alipay"},
             headers=headers,
         ).json()["data"]
+        assert order["provider"] == "alipay"
+        assert order["status"] == "pending", order
         tx = order["transaction_id"]
-        resp = client.post(
-            "/api/billing/webhook/alipay",
-            json={"out_trade_no": tx, "trade_status": "TRADE_SUCCESS"},
-        )
-        assert resp.status_code == 200
+
+        credits_before = client.get("/api/me/credits", headers=headers).json()["data"]["credits"]
+
+        os.environ["ALIPAY_MOCK"] = "true"
+        payload = {"out_trade_no": tx, "trade_status": "TRADE_SUCCESS"}
+
+        resp = client.post("/api/billing/webhook/alipay", json=payload)
+        assert resp.status_code == 200, resp.text
         data = resp.json()["data"]
         assert data["success"] is True
         assert data["transaction_id"] == tx
+
+        credits_after = client.get("/api/me/credits", headers=headers).json()["data"]["credits"]
+        assert credits_after == credits_before + plan["credits"]
+
+        # 幂等：网关重投同一笔通知不得重复加积分
+        retry = client.post("/api/billing/webhook/alipay", json=payload)
+        assert retry.status_code == 200
+        credits_retry = client.get("/api/me/credits", headers=headers).json()["data"]["credits"]
+        assert credits_retry == credits_after
     finally:
         os.environ.pop("ALIPAY_MOCK", None)
 

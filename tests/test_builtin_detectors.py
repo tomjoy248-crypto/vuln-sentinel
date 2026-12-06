@@ -1,3 +1,7 @@
+import asyncio
+
+import httpx
+
 from app.plugins import ScanContext
 from app.plugins.builtin import (
     BackupExposureDetector,
@@ -37,19 +41,73 @@ def test_directory_listing_detector_finds_index_pages():
     assert findings[0].severity == "medium"
 
 
-def test_trace_method_detector_flags_allow_trace():
-    detector = TraceMethodDetector()
+def _trace_client(monkeypatch, handler):
+    """把检测器内部新建的 httpx 客户端接到 MockTransport 上。"""
+    real_client = httpx.AsyncClient
+
+    def factory(*args, **kwargs):
+        kwargs.pop("follow_redirects", None)
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", factory)
+
+
+def test_trace_method_detector_flags_echoed_trace(monkeypatch):
+    """真实发 TRACE 且响应回显请求行 —— 这才是 XST 成立的条件。"""
+
+    def handler(request):
+        assert request.method == "TRACE"
+        return httpx.Response(
+            200,
+            headers={"content-type": "message/http"},
+            content=b"TRACE / HTTP/1.1\r\nHost: example.com\r\n\r\n",
+        )
+
+    _trace_client(monkeypatch, handler)
+    context = ScanContext(url="https://example.com/", headers={}, body="")
+
+    findings = asyncio.run(TraceMethodDetector().detect(context))
+
+    assert len(findings) == 1
+    assert findings[0].type == "trace_method"
+    assert findings[0].title == "HTTP TRACE 方法可用"
+    assert findings[0].severity == "low"
+
+
+def test_trace_method_detector_ignores_allow_header_alone(monkeypatch):
+    """Allow 头里写着 TRACE，但实际请求返 405 —— 不能凭头部就报漏洞。"""
+
+    def handler(request):
+        return httpx.Response(
+            405, headers={"Allow": "GET, HEAD, OPTIONS, TRACE"}, content=b""
+        )
+
+    _trace_client(monkeypatch, handler)
     context = ScanContext(
         url="https://example.com/",
         headers={"Allow": "GET, HEAD, OPTIONS, TRACE"},
         body="",
     )
 
-    findings = __import__("asyncio").run(detector.detect(context))
+    assert asyncio.run(TraceMethodDetector().detect(context)) == []
 
-    assert len(findings) == 1
-    assert findings[0].type == "trace_method"
-    assert findings[0].title == "HTTP TRACE 方法可用"
+
+def test_trace_method_detector_ignores_200_without_echo(monkeypatch):
+    """返回 200 但正文是普通页面、没有回显请求行 —— 承载 TRACE 的不是方法本身。"""
+
+    def handler(request):
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/html; charset=utf-8"},
+            content=b"<html><body>ok</body></html>",
+        )
+
+    _trace_client(monkeypatch, handler)
+    context = ScanContext(url="https://example.com/", headers={}, body="")
+
+    assert asyncio.run(TraceMethodDetector().detect(context)) == []
+
 
 
 def test_server_exposure_detector_flags_version_headers():
@@ -313,12 +371,18 @@ def test_login_surface_detector_flags_auth_protection_and_bruteforce_gaps(monkey
     finally:
         __import__("asyncio").run(client.aclose())
 
-    assert {finding.title for finding in findings} == {
-        "认证保护不足",
-        "登录防爆破不足",
-    }
+    titles = {finding.title for finding in findings}
+    # CSRF 缺失仍然是明确的认证缺陷
+    assert "认证保护不足" in titles
     auth_finding = next(f for f in findings if f.title == "认证保护不足")
     assert "csrf_token_missing" in auth_finding.evidence.extra["issues"]
+
+    # 页面里没有验证码字样只能算提示：验证码常在多次失败后出现，
+    # 限流通常在网关层，据页面 HTML 断言「防爆破不足」是猜测。
+    anti_bot = next(f for f in findings if f.type == "bruteforce_protection")
+    assert anti_bot.severity == "info"
+    assert anti_bot.confidence == "low"
+    assert "不代表" in anti_bot.description
 
 
 def test_login_surface_detector_ignores_protected_login_page(monkeypatch):
@@ -2848,10 +2912,13 @@ def test_discovery_surface_detector_flags_robots_and_sitemap_leaks(monkeypatch):
         __import__("asyncio").run(client.aclose())
 
     assert {finding.title for finding in findings} == {
-        "robots.txt 暴露敏感路径",
-        "sitemap.xml 暴露敏感页面",
+        "robots.txt 列出了管理或内部路径",
+        "sitemap.xml 列出了内部页面",
     }
     assert all(finding.type == "discovery_exposure" for finding in findings)
+    # robots.txt / sitemap 列出内部路径属于信息暴露，不是未授权访问证据。
+    # 是否真能访问要由访问控制类检测器实际请求确认，这里固定为 info。
+    assert {finding.severity for finding in findings} == {"info"}
 
 
 def test_discovery_surface_detector_ignores_empty_or_blocked_files(monkeypatch):

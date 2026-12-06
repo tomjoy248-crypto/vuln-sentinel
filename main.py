@@ -581,7 +581,6 @@ from models import (
     ApplyFixRequest,
     AssetCreateRequest,
     AssetUpdateRequest,
-    BatchScanRequest,
     DemoFixRequest,
     DemoFullCycleRequest,
     FindingFeedbackRequest,
@@ -623,8 +622,9 @@ class Settings(AppSettings):
     """应用配置，支持 .env 文件与环境变量覆盖。"""
 
     app_title: str = "Vuln Sentinel"
-    app_version: str = "12.1.0"
-    build_time: str = "2026-10-19"
+    # app_version / build_time 故意不在此覆写：统一继承 AppSettings，唯一来源是
+    # app/core/version.py。历史上这里单独写成 12.1.0，而基类仍是 12.0.2，
+    # 导致 /api/version、/api/health 与报告头输出互相矛盾的版本号。
     port: int = int(os.environ.get("PORT", "8000"))
     host: str = "127.0.0.1"
     env: str = "development"  # development / production
@@ -1817,11 +1817,23 @@ async def send_email(
     to_email: str, subject: str, body: str, attachment_path: str | None = None
 ) -> bool:
     """异步发送邮件，支持附件。如果未配置 SMTP，静默跳过。"""
-    if not SMTP_ENABLED or not to_email:
+    # 配置在调用时读取：SMTP_ENABLED / SMTP_HOST 等模块级常量早已不存在，
+    # 此前直接引用它们会在真正发信时抛 NameError（被 except 吞掉后只留一条
+    # warning，表现为"邮件静默不发出"）。判定条件与
+    # app/services/email_service.py::is_smtp_configured 保持一致。
+    host = os.environ.get("SMTP_HOST", "")
+    smtp_user = os.environ.get("SMTP_USER", "")
+    smtp_password = os.environ.get("SMTP_PASSWORD", "")
+    from_addr = os.environ.get("SMTP_FROM", "vuln-sentinel@example.com")
+    try:
+        port = int(os.environ.get("SMTP_PORT", "587"))
+    except ValueError:
+        port = 587
+    if not (host and smtp_user and smtp_password) or not to_email:
         return False
     try:
         msg = MIMEMultipart()
-        msg["From"] = SMTP_FROM
+        msg["From"] = from_addr
         msg["To"] = to_email
         msg["Subject"] = subject
         msg.attach(MIMEText(body, "html", "utf-8"))
@@ -1834,11 +1846,11 @@ async def send_email(
             msg.attach(part)
 
         def _send():
-            with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as server:
-                if SMTP_PORT == 587:
+            with smtplib.SMTP(host, port, timeout=15) as server:
+                if port == 587:
                     server.starttls()
-                server.login(SMTP_USER, SMTP_PASSWORD)
-                server.sendmail(SMTP_FROM, [to_email], msg.as_string())
+                server.login(smtp_user, smtp_password)
+                server.sendmail(from_addr, [to_email], msg.as_string())
             return True
 
         return await asyncio.wait_for(asyncio.to_thread(_send), timeout=30.0)
@@ -3656,10 +3668,11 @@ async def _probe_login_page_security(base_url: str) -> dict[str, Any]:
                 form_match = re.search(r"<form[^>]*>.*?</form>", body, re.IGNORECASE | re.DOTALL)
                 if form_match:
                     form_html = form_match.group(0)
-                    form_lower = form_html.lower()
                     body_lower = body.lower()
-                    if 'autocomplete="off"' not in form_lower and "autocomplete='off'" not in form_lower:
-                        issues.append("login_page_no_autocomplete_off")
+                    # 不再检查 autocomplete="off"：这是过时建议。现代浏览器与密码管理器
+                    # 普遍忽略它，且主流安全指南要求登录表单显式标注 username /
+                    # current-password 以便密码管理器正确填充。把它当缺陷会命中几乎所有
+                    # 正规站点，属于纯误报。
 
                     csrf_found = False
                     for input_tag in re.findall(r"<input[^>]*>", form_html, re.IGNORECASE):
@@ -3678,8 +3691,12 @@ async def _probe_login_page_security(base_url: str) -> dict[str, Any]:
                             break
                     if not csrf_found:
                         issues.append("csrf_token_missing")
+                    # 页面里没有验证码字样，只能说明「登录表单上没有暴露验证码入口」，
+                    # 不等于站点没有防爆破。真正的判定要看连续失败后的响应行为，
+                    # 或在网关/WAF 层的限流配置，二者都不在本探测的可见范围内。
+                    # 这里保留标记供上层降级为提示，不再据此断言漏洞。
                     if not any(hint in body_lower for hint in LOGIN_ANTI_BOT_HINTS):
-                        issues.append("bruteforce_protection_missing")
+                        issues.append("antibot_hint_absent")
 
                     login_headers = {k.lower(): v for k, v in resp.headers.items()}
                     if "x-frame-options" not in login_headers:
@@ -3719,8 +3736,6 @@ async def detect_auth_weaknesses(base_url: str) -> list[dict]:
         auth_issues.append("登录表单缺少 CSRF token")
     if "login_page_no_xfo" in issues:
         auth_issues.append("登录页缺少 X-Frame-Options")
-    if "login_page_no_autocomplete_off" in issues:
-        auth_issues.append("登录表单未关闭自动补全")
 
     if auth_issues:
         severity = "high" if "csrf_token_missing" in issues else "medium"
@@ -3745,25 +3760,30 @@ async def detect_auth_weaknesses(base_url: str) -> list[dict]:
             }
         )
 
-    if "bruteforce_protection_missing" in issues:
+    if "antibot_hint_absent" in issues:
         findings.append(
             {
-                "name": "登录防爆破不足",
-                "severity": "medium",
-                "level": "中风险",
-                "level_zh": "中风险",
+                "name": "登录表单未见验证码或二次验证入口",
+                "severity": "info",
+                "level": "提示",
+                "level_zh": "提示",
                 "owasp": "A07:2021 - Identification and Authentication Failures",
-                "summary": "登录页未发现验证码、二次验证或明显的防爆破提示。",
-                "fix": "为登录与找回密码接口增加验证码、二次验证、IP/账号级限流、失败锁定和审计日志。",
+                "summary": (
+                    "登录页 HTML 中没有发现验证码、二次验证等提示字样。"
+                    "这只代表登录表单上没暴露验证码入口，不代表站点没有防爆破能力："
+                    "验证码常在多次失败后才出现，限流也常配置在网关或 WAF 层。"
+                    "如需确认，请对失败登录的响应码与频次做人工验证。"
+                ),
+                "fix": "如需加固：为登录接口增加验证码或二次验证、IP/账号级限流、失败锁定与审计日志。",
                 "type": "bruteforce_protection",
                 "evidence": evidence,
-                "confidence_level": "中",
+                "confidence_level": "低",
                 "location": {
                     "type": "login_form",
                     "target": login_path,
-                    "detail": "未发现明显的防爆破/多因素验证提示",
+                    "detail": "登录表单未暴露验证码入口（非漏洞结论，仅作加固提示）",
                 },
-                "ai_advice": "**漏洞**：登录防爆破不足\n**优先级**：中\n**影响**：未发现验证码、二次验证或明显的防爆破提示\n**修复**：增加验证码、限流、失败锁定和审计日志。",
+                "ai_advice": "**提示**：登录表单未见验证码入口\n**注意**：这不是漏洞结论，仅表示页面层无可观察的验证码；限流可能位于网关层。\n**建议**：确认登录接口是否有频次限制与失败锁定。",
             }
         )
 
@@ -3986,16 +4006,111 @@ def _safe_read_body(resp: httpx.Response, max_bytes: int = 256 * 1024) -> str:
         return ""
 
 
-def _response_differs_significantly(
-    baseline: str, current: str, threshold: float = 0.3
-) -> bool:
-    """判断两个响应内容是否有显著差异（用于布尔盲注）。"""
-    if not baseline or not current:
+def _echo_variants(text: str) -> tuple[str, ...]:
+    """payload 在响应体中可能出现的几种形态（原文与常见转义）。"""
+    if not text:
+        return ()
+    from urllib.parse import quote, quote_plus
+
+    variants = {text, html_escape(text), quote(text, safe=""), quote_plus(text)}
+    return tuple(v for v in variants if v)
+
+
+def _strip_echo(body: str, *needles: str) -> str:
+    """抹掉响应里回显的 payload，用于判断差异是否只来自回显。"""
+    if not body:
+        return ""
+    out = body
+    for needle in needles:
+        for variant in _echo_variants(needle):
+            out = out.replace(variant, "")
+    return out
+
+
+def _bodies_similar(left: str, right: str, tolerance: float = 0.05) -> bool:
+    """长度接近即视为相似，用来判断 1=1 是否复现了基线的结果集规模。"""
+    if not left or not right:
         return False
-    # 简单长度差异 > 30%
-    if abs(len(baseline) - len(current)) > max(len(baseline), len(current)) * threshold:
+    if left == right:
         return True
-    return False
+    diff = abs(len(left) - len(right))
+    return diff <= max(len(left), len(right)) * tolerance
+
+
+def _boolean_blind_confirmed(
+    baseline_body: str,
+    baseline_status: int,
+    true_body: str,
+    false_body: str,
+    true_payload: str,
+    false_payload: str,
+) -> bool:
+    """按 1=1 / 1=2 差分判断布尔盲注是否成立。
+
+    旧逻辑只看「注入后响应长度变化超过 30%」。这在技术上无法成立：参数校验失败
+    返回 404、错误页、把输入回显到页面里，任何一种都会让长度变化。等于把「参数
+    没通过校验」当成「SQL 注入了」。
+
+    现在的判据是三元组差分，三条必须同时成立：
+
+    1. 两种取值的响应都正常返回。>=400 说明参数进入了校验分支而不是被拼进查询；
+    2. 1=1 与 1=2 的响应在**抹掉 payload 回显之后**仍有实质差异。否则差异来自
+       「页面把你的输入显示出来了」，与数据库无关；
+    3. 1=1 的响应能复现原始值的响应（结果集规模接近）。否则差异来自其它因素。
+    """
+    if baseline_status >= 400 or not baseline_body:
+        return False
+    if not true_body or not false_body:
+        return False
+    if not _bodies_similar(baseline_body, true_body):
+        return False
+
+    stripped_true = _strip_echo(true_body, true_payload)
+    stripped_false = _strip_echo(false_body, false_payload)
+    if not stripped_true or not stripped_false or stripped_true == stripped_false:
+        return False
+
+    diff = abs(len(stripped_true) - len(stripped_false))
+    return diff > max(len(stripped_true), len(stripped_false)) * 0.05
+
+
+async def _probe_boolean_blind(
+    client: httpx.AsyncClient,
+    url: str,
+    param: str,
+    baseline_body: str,
+    baseline_status: int,
+) -> bool:
+    """对同一参数补发 1=1 / 1=2 两个对照请求，交给差分判据。"""
+    from urllib.parse import parse_qs as _parse_qs
+
+    original = (_parse_qs(urlparse(url).query, keep_blank_values=True).get(param) or [""])[0]
+    if not original:
+        return False
+
+    bodies: dict[str, str] = {}
+    for label, tail in (("true", " AND 1=1"), ("false", " AND 1=2")):
+        try:
+            resp = await client.get(
+                _build_test_url(url, param, f"{original}{tail}"),
+                timeout=10.0,
+                follow_redirects=True,
+            )
+        except Exception:
+            return False
+        if resp.status_code >= 400:
+            # 语法被应用拒绝，说明参数走了校验而不是进了查询
+            return False
+        bodies[label] = _safe_read_body(resp)
+
+    return _boolean_blind_confirmed(
+        baseline_body,
+        baseline_status,
+        bodies["true"],
+        bodies["false"],
+        f"{original} AND 1=1",
+        f"{original} AND 1=2",
+    )
 
 
 async def detect_sqli(url: str, params: list[str]) -> list[dict]:
@@ -4008,9 +4123,11 @@ async def detect_sqli(url: str, params: list[str]) -> list[dict]:
     # 获取基准响应
     baseline_body = ""
     baseline_time = 0.0
+    baseline_status = 0
     try:
         resp = await client.get(url, timeout=10.0, follow_redirects=True)
         baseline_body = _safe_read_body(resp)
+        baseline_status = resp.status_code
         baseline_time = resp.elapsed.total_seconds() if resp.elapsed else 0.0
     except Exception:
         pass
@@ -4090,16 +4207,21 @@ async def detect_sqli(url: str, params: list[str]) -> list[dict]:
                                 "ai_advice": f"**漏洞**：SQL注入\n**优先级**：立即修复（可被直接利用，可能导致数据泄露或服务器沦陷）\n**影响**：参数 '{param}' 存在SQL注入\n**修复**：使用参数化查询",
                             }
                         )
-                    # 3. 布尔盲注
-                    elif _response_differs_significantly(baseline_body.lower(), body):
+                    # 3. 布尔盲注：补一组 1=1 / 1=2 差分对照，不靠「长度变了」下结论
+                    elif await _probe_boolean_blind(
+                        client, url, param, baseline_body, baseline_status
+                    ):
                         findings.append(
                             {
-                                "name": "SQL注入漏洞（疑似布尔盲注）",
+                                "name": "SQL注入漏洞（布尔盲注）",
                                 "severity": "high",
                                 "level": "高风险",
                                 "level_zh": "高风险",
                                 "owasp": "A03:2021 - Injection",
-                                "summary": f"参数 '{param}' 注入后响应内容显著变化，疑似存在布尔盲注。",
+                                "summary": (
+                                    f"参数 '{param}' 在 1=1 与 1=2 两种条件下返回了可区分的"
+                                    "结果集，且 1=1 复现了原始值的响应，符合布尔盲注特征。"
+                                ),
                                 "fix": (
                                     "统一错误页面输出；使用参数化查询。\n"
                                     "Python: 使用 SQLAlchemy ORM + 参数绑定\n"
@@ -4112,6 +4234,7 @@ async def detect_sqli(url: str, params: list[str]) -> list[dict]:
                                     "baseline_len": len(baseline_body),
                                     "current_len": len(body),
                                     "url": test_url[:200],
+                                    "confirmed_by": "boolean_diff_1eq1_vs_1eq2",
                                 },
                                 "confidence_level": "中",
                                 "location": {
@@ -4613,35 +4736,19 @@ async def detect_ssrf_enhanced(url: str, params: list[str]) -> list[dict]:
                             }
                         )
                     else:
-                        findings.append(
-                            {
-                                "name": "SSRF 漏洞（疑似内网访问）",
-                                "severity": "high",
-                                "level": "高风险",
-                                "level_zh": "高风险",
-                                "owasp": "A10:2021 - Server-Side Request Forgery",
-                                "summary": f"参数 '{param}' 传入内网地址后返回 200，疑似存在 SSRF。",
-                                "fix": (
-                                    "对出站请求目标进行白名单限制；禁止解析到内网 IP。\n"
-                                    "Python: aiohttp 配合自定义 resolver 过滤 RFC1918\n"
-                                    "Node.js: 使用 proxy-agent + 白名单域名\n"
-                                    "Java: Spring Cloud Gateway 配置 deny-by-default 路由。"
-                                ),
-                                "type": "ssrf",
-                                "evidence": {
-                                    "param": param,
-                                    "payload": payload[:60],
-                                    "status_code": 200,
-                                    "url": test_url[:200],
-                                },
-                                "confidence_level": "中",
-                                "location": {
-                                    "type": "url_parameter",
-                                    "target": param,
-                                    "detail": "参数疑似存在SSRF漏洞",
-                                },
-                                "ai_advice": f"**漏洞**：SSRF\n**优先级**：尽快修复（存在明确利用路径，风险较高）\n**影响**：参数 '{param}' 疑似存在SSRF漏洞，可访问内网资源\n**修复**：禁止用户输入直接作为后端请求目标，使用URL白名单+DNS解析校验",
-                            }
+                        # 这里原本有一条「传入内网地址后返回 200 → 报 high 疑似 SSRF」。
+                        # 它无法成立：几乎任何站点都会忽略不认识的参数并照常返回 200，
+                        # 把 200 当证据等于「所有忽略未知参数的站点都存在 SSRF」。
+                        # 实测三站靶场里 /search、/product、/api/list 全部命中。
+                        #
+                        # 在没有带外检测（OAST）的前提下，唯一能独立成立的证据是
+                        # 响应体里出现了只有内网目标才会返回的内容（见上面的云元数据分支）。
+                        # 内网可达性型 SSRF 需要 DNS/HTTP 回连日志才能确认，那属于
+                        # 被动/带外通道，不在此处猜测。
+                        logger.debug(
+                            "SSRF: param=%s payload=%s 返回 200 但无强证据，不下结论",
+                            param,
+                            payload,
                         )
             except Exception as e:
                 logger.warning("SSRF detection error on %s: %s", test_url[:120], e)
@@ -6585,9 +6692,12 @@ async def cross_validate_findings(
 
         检测项：
         1. 是否存在登录页面（可访问性）
-        2. 登录表单是否缺少 autocomplete="off"
+        2. 登录表单是否缺少 CSRF token
         3. 登录页面是否缺少 HTTP 安全头
         4. 是否有用户名可枚举迹象（不同错误消息）
+
+        注意：不再检查 autocomplete="off"。该建议已过时，现代浏览器普遍忽略，
+        且主流安全指南要求标注 username / current-password 便于密码管理器填充。
         """
         result: dict[str, Any] = {
             "login_page_found": False,
@@ -6626,13 +6736,8 @@ async def cross_validate_findings(
                             )
                             if form_match:
                                 form_html = form_match.group(0)
-                                form_lower = form_html.lower()
                                 body_lower = body.lower()
-                                if (
-                                    'autocomplete="off"' not in form_lower
-                                    and "autocomplete='off'" not in form_lower
-                                ):
-                                    issues.append("login_page_no_autocomplete_off")
+                                # 不再判定 autocomplete=off（过时建议，普遍误报）
                                 # 检查 CSRF token：必须是隐藏字段，且 name 包含 csrf/token/nonce，同时具有非空 value
                                 # 逐个解析 <input> 标签，避免属性顺序导致的漏报
                                 csrf_found = False
@@ -6671,7 +6776,8 @@ async def cross_validate_findings(
                                 if not any(
                                     hint in body_lower for hint in LOGIN_ANTI_BOT_HINTS
                                 ):
-                                    issues.append("bruteforce_protection_missing")
+                                    # 仅记录「页面未见验证码入口」，不等于没有防爆破
+                                    issues.append("antibot_hint_absent")
                             # 检查登录页安全头
                             login_headers = {
                                 k.lower(): v for k, v in resp.headers.items()
@@ -6686,944 +6792,6 @@ async def cross_validate_findings(
             result["evidence"] = f"D13: 异常 {str(e)[:80]}"
         return result
 
-
-    # ========== D14: A08 软件完整性 - SRI 子资源完整性检测 ==========
-    async def _d14_sri_probe() -> dict[str, Any]:
-        """D14: 检测第三方 JS/CSS 资源是否使用了 SRI (Subresource Integrity)。
-
-        没有 SRI 时，如果 CDN 被劫持，第三方脚本会被篡改，
-        直接影响整个网站安全。属于 OWASP A08 范畴。
-        """
-        result: dict[str, Any] = {
-            "total_external_resources": 0,
-            "sri_protected": 0,
-            "unprotected_resources": [],
-            "sri_supported": False,
-        }
-        try:
-            client = get_httpx_client()
-            protocol = "https" if is_https else "http"
-            resp = await asyncio.wait_for(
-                client.get(
-                    f"{protocol}://{host}/",
-                    headers={"User-Agent": "Mozilla/5.0"},
-                    follow_redirects=True,
-                ),
-                timeout=8.0,
-            )
-            if resp.status_code == 200:
-                body = (await resp.aread()).decode("utf-8", errors="ignore")
-                # 匹配 <script src=...> 和 <link rel="stylesheet" href=...>
-                # 只统计外部域名资源（跨域的才需要 SRI）
-                from urllib.parse import urlparse as _up
-
-                script_pattern = re.compile(
-                    r'<script[^>]*src=["\'](https?://[^"\']+)["\'][^>]*>',
-                    re.IGNORECASE,
-                )
-                link_pattern = re.compile(
-                    r'<link[^>]*href=["\'](https?://[^"\']+)["\'][^>]*>',
-                    re.IGNORECASE,
-                )
-                all_ext_resources = []
-                # 检查 script 标签
-                for m in script_pattern.finditer(body):
-                    src = m.group(1)
-                    tag = m.group(0)
-                    try:
-                        p = _up(src)
-                        # 只统计跨域资源
-                        if p.hostname and p.hostname != host.split(":")[0]:
-                            all_ext_resources.append(
-                                {"url": src[:120], "type": "script", "tag": tag}
-                            )
-                    except Exception:
-                        pass
-                # 检查 link 标签（只统计 stylesheet）
-                for m in link_pattern.finditer(body):
-                    href = m.group(1)
-                    tag = m.group(0)
-                    if "stylesheet" not in tag.lower():
-                        continue
-                    try:
-                        p = _up(href)
-                        if p.hostname and p.hostname != host.split(":")[0]:
-                            all_ext_resources.append(
-                                {"url": href[:120], "type": "css", "tag": tag}
-                            )
-                    except Exception:
-                        pass
-
-                result["total_external_resources"] = len(all_ext_resources)
-                sri_count = 0
-                unprotected = []
-                for res in all_ext_resources:
-                    has_integrity = bool(
-                        re.search(r'integrity=["\']sha', res["tag"], re.IGNORECASE)
-                    )
-                    if has_integrity:
-                        sri_count += 1
-                    else:
-                        unprotected.append(
-                            {
-                                "url": res["url"],
-                                "type": res["type"],
-                            }
-                        )
-                result["sri_protected"] = sri_count
-                result["unprotected_resources"] = unprotected[:10]  # 最多返回 10 个
-                result["sri_supported"] = sri_count > 0
-        except Exception as e:
-            result["evidence"] = f"D14: 异常 {str(e)[:80]}"
-        return result
-
-    # ========== D15: A04 不安全设计 - 开放重定向检测 ==========
-    async def _d15_redirect_probe() -> dict[str, Any]:
-        """D15: 检测常见的开放重定向漏洞参数。
-
-        检测方式：在首页、登录页、授权回调等常见入口的 redirect/url 参数
-        注入外部 URL，观察是否发生 302/301 跳转到注入的域名。
-
-        注意：本检测属于黑盒探测，只能覆盖常见的开放重定向参数和入口，
-        不能穷尽所有业务跳转点。未命中不代表完全不存在开放重定向。
-        """
-        result: dict[str, Any] = {
-            "vulnerable": False,
-            "vulnerable_params": [],
-            "tested_params": [],
-            "tested_paths": [],
-        }
-        REDIRECT_PARAMS = [
-            "redirect",
-            "url",
-            "next",
-            "go",
-            "return",
-            "return_url",
-            "redirect_url",
-            "target",
-            "callback",
-            "continue",
-        ]
-        EXTERNAL_URL = "https://example.com/redirect-test"
-        # 常见可能存在跳转功能的入口路径
-        REDIRECT_PATHS = [
-            "/",
-            "/login",
-            "/signin",
-            "/auth",
-            "/oauth",
-            "/logout",
-            "/sso",
-        ]
-        try:
-            client = get_httpx_client()
-            protocol = "https" if is_https else "http"
-            for path in REDIRECT_PATHS:
-                for param in REDIRECT_PARAMS:
-                    test_url = f"{protocol}://{host}{path}?{param}={EXTERNAL_URL}"
-                    try:
-                        resp = await asyncio.wait_for(
-                            client.get(
-                                test_url,
-                                headers={"User-Agent": "Mozilla/5.0"},
-                                follow_redirects=False,
-                            ),
-                            timeout=3.5,
-                        )
-                        result["tested_params"].append(param)
-                        if resp.status_code in (301, 302, 303, 307, 308):
-                            location = resp.headers.get("location", "")
-                            if (
-                                location.startswith(EXTERNAL_URL)
-                                or "example.com" in location
-                            ):
-                                result["vulnerable"] = True
-                                result["vulnerable_params"].append(
-                                    {
-                                        "param": param,
-                                        "path": path,
-                                        "redirect_to": location[:120],
-                                        "status_code": resp.status_code,
-                                    }
-                                )
-                                if path not in result["tested_paths"]:
-                                    result["tested_paths"].append(path)
-                    except Exception:
-                        continue
-        except Exception as e:
-            result["evidence"] = f"D15: 异常 {str(e)[:80]}"
-        return result
-
-    async def _d11_info_leak_probe() -> dict[str, bool]:
-        """D11: 在首页 + 1 个子页面（/index.html 或 /robots.txt）找相同信息泄露模式。
-
-        找的模式：HTML 注释中的可疑串、Stack Trace 关键词、debug 标记。
-        返回 {模式名: 是否在两页同时出现}
-        """
-        # 注释：<!-- ... -->
-        # Stack trace: "Traceback", "at line", "Exception in", "FATAL"
-        # Debug: "DEBUG=True", "var_dump", "print_r", "console.log", "TODO", "FIXME"
-        leak_patterns = {
-            "html_comment": re.compile(
-                r"<!--[^>]{20,}(?:password|secret|token|api[_-]?key|admin|user)[^>]*-->",
-                re.IGNORECASE,
-            ),
-            "stack_trace": re.compile(
-                r"(?:Traceback \(most recent call last\)|at line \d+|FATAL\s*:|Exception in thread)",
-                re.IGNORECASE,
-            ),
-            "debug_marker": re.compile(
-                r"(?:var_dump|print_r|console\.log|debug\s*=\s*True|stack\s*trace\s*on)",
-                re.IGNORECASE,
-            ),
-        }
-        result = {k: False for k in leak_patterns}
-        try:
-            parsed_d11 = urlparse(url)
-            base = f"{parsed_d11.scheme}://{parsed_d11.netloc}"
-            sub_path = (
-                "/index.html"
-                if (parsed_d11.path or "").rstrip("/") != "/index.html"
-                else "/robots.txt"
-            )
-            client = get_httpx_client()
-            tasks = [
-                asyncio.wait_for(
-                    client.get(url, follow_redirects=False), timeout=_CV_TIMEOUT
-                ),
-                asyncio.wait_for(
-                    client.get(base + sub_path, follow_redirects=False),
-                    timeout=_CV_TIMEOUT,
-                ),
-            ]
-            responses = await asyncio.gather(*tasks, return_exceptions=True)
-            pages_text = []
-            for r in responses:
-                if isinstance(r, Exception):
-                    pages_text.append("")
-                else:
-                    pages_text.append(r.text or "")
-            # 两页都命中才算 D11 命中
-            for name, pat in leak_patterns.items():
-                hit_main = bool(pat.search(pages_text[0]))
-                hit_sub = bool(pat.search(pages_text[1]))
-                result[name] = hit_main and hit_sub
-        except Exception as e:
-            logger.warning("CV D11 info leak probe error: %s", e)
-        return result
-
-    # ========== D10: SSL/TLS 协议版本重新验证（同步 ssl 模块） ==========
-    def _d10_ssl_check() -> dict[str, object]:
-        """D10: 用 Python ssl 模块重连验证协议版本。
-
-        返回 {"reachable": bool, "version": str, "weak": bool, "cipher": str, "evidence": str}
-        """
-        out: dict[str, object] = {
-            "reachable": False,
-            "version": "",
-            "weak": False,
-            "cipher": "",
-            "evidence": "D10: 未执行（仅 HTTPS 验证）",
-        }
-        try:
-            # 仅当原 URL 是 HTTPS 时才有意义
-            parsed_d10 = urlparse(url)
-            if (parsed_d10.scheme or "").lower() != "https":
-                out["evidence"] = "D10: 当前 URL 非 HTTPS，跳过"
-                return out
-            import socket
-            import ssl
-
-            host = parsed_d10.hostname or ""
-            port = parsed_d10.port or 443
-            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            ctx.check_hostname = False
-            ctx.verify_mode = ssl.CERT_NONE
-            # 强制所有协议都允许，再用 negotiated version 判断
-            try:
-                ctx.minimum_version = ssl.TLSVersion.TLSv1
-            except Exception as e:
-                logger.warning("SSL context minimum_version not supported: %s", e)
-            with socket.create_connection((host, port), timeout=3) as raw_sock:
-                with ctx.wrap_socket(raw_sock, server_hostname=host) as ssock:
-                    out["reachable"] = True
-                    out["version"] = ssock.version() or ""
-                    out["cipher"] = (ssock.cipher() or ["", "", ""])[0] or ""
-                    # 弱协议判定
-                    v = (out["version"] or "").upper()
-                    out["weak"] = v in ("SSLv3", "SSLv2", "TLSv1", "TLSv1.0", "TLSv1.1")
-                    out["evidence"] = (
-                        f"D10: 重连 version={out['version']!r}, weak={out['weak']}"
-                    )
-        except Exception as e:
-            out["evidence"] = f"D10: 重连异常 {str(e)[:80]}"
-        return out
-
-    # 10+1 组并发：D1, D2, D3, D6, D7+D8, D9, D11, D12, D13, D14, D15（D10 同步，避免阻塞）
-    d13_auth: dict[str, Any] = {"login_page_found": False, "issues": []}
-    d14_sri: dict[str, Any] = {
-        "total_external_resources": 0,
-        "sri_protected": 0,
-        "unprotected_resources": [],
-    }
-    d15_redirect: dict[str, Any] = {"vulnerable": False, "vulnerable_params": []}
-    try:
-        (
-            d1_merged,
-            d2_merged,
-            html,
-            d6_map,
-            d78_cors,
-            d9_cookie,
-            d11_leak,
-            _d12_vuln,
-            d13_auth,
-            d14_sri,
-            d15_redirect,
-        ) = await asyncio.gather(
-            _with_sem(_d1_probe()),
-            _with_sem(_d2_probe()),
-            _with_sem(_d3_probe()),
-            _with_sem(_d6_sensitive_probe()),
-            _with_sem(_d7_d8_cors_probe()),
-            _with_sem(_d9_cookie_probe()),
-            _with_sem(_d11_info_leak_probe()),
-            _with_sem(_d12_outdated_components_probe()),
-            _with_sem(_d13_auth_probe()),
-            _with_sem(_d14_sri_probe()),
-            _with_sem(_d15_redirect_probe()),
-            return_exceptions=False,
-        )
-    except Exception:
-        d1_merged, d2_merged, html = {}, {}, ""
-        d6_map, d78_cors, d9_cookie, d11_leak = {}, {}, {}, {}
-    # D10 同步执行（避免阻塞事件循环；3s 超时）
-    d10_ssl: dict[str, object] = {}
-    try:
-        d10_ssl = await asyncio.wait_for(
-            asyncio.to_thread(_d10_ssl_check),
-            timeout=4.0,
-        )
-    except Exception as e:
-        d10_ssl = {
-            "reachable": False,
-            "weak": False,
-            "version": "",
-            "cipher": "",
-            "evidence": f"D10: 异常 {str(e)[:80]}",
-        }
-
-    # 统计 D1
-    try:
-        for f_name, h_key in _FINDING_HEADER_KEY.items():
-            if has_header(d1_merged or {}, h_key):
-                d1_present_counts[f_name] = 2
-                d1_missing_counts[f_name] = 0
-                d1_evidence[f_name] = f"D1: 2次请求中 header {h_key} 至少出现 1 次"
-            else:
-                d1_missing_counts[f_name] = 2
-                d1_present_counts[f_name] = 0
-                d1_evidence[f_name] = "D1: 2次请求均未发现"
-    except Exception:
-        for f_name in _FINDING_HEADER_KEY:
-            d1_missing_counts.setdefault(f_name, 0)
-            d1_present_counts.setdefault(f_name, 0)
-            d1_evidence.setdefault(f_name, "D1: 请求异常，未能完成多次验证")
-
-    # 统计 D2
-    try:
-        for f_name, h_key in _FINDING_HEADER_KEY.items():
-            if has_header(d2_merged or {}, h_key):
-                d2_present[f_name] = True
-                d2_evidence[f_name] = f"D2: 子路径扫描中发现 {h_key}"
-            else:
-                d2_present[f_name] = False
-                d2_evidence[f_name] = "D2: 子路径扫描均未发现"
-    except Exception:
-        for f_name in _FINDING_HEADER_KEY:
-            d2_evidence.setdefault(f_name, "D2: 请求异常，未完成子路径扫描")
-            d2_present.setdefault(f_name, False)
-
-    # 统计 D3
-    try:
-        meta_re = re.compile(
-            r'<meta[^>]+http-equiv\s*=\s*["\']?([^"\'>\s]+)[^>]*content\s*=\s*["\']([^"\']+)["\']',
-            re.IGNORECASE,
-        )
-        meta_pairs: dict[str, str] = {}
-        for m in meta_re.finditer(html or ""):
-            meta_pairs[m.group(1).strip().lower()] = m.group(2).strip()
-        for f_name, h_key in _FINDING_HEADER_KEY.items():
-            meta_name = _META_EQUIV_HEADERS.get(h_key, "").lower()
-            if meta_name and meta_name in meta_pairs:
-                d3_meta_found[f_name] = True
-                d3_evidence[f_name] = (
-                    f'D3: <meta http-equiv="{_META_EQUIV_HEADERS[h_key]}" '
-                    f'content="{meta_pairs[meta_name][:80]}">'
-                )
-            else:
-                d3_meta_found[f_name] = False
-                d3_evidence[f_name] = (
-                    f'D3: HTML 中未发现 <meta http-equiv="{_META_EQUIV_HEADERS.get(h_key, h_key)}">'
-                )
-    except Exception:
-        for f_name in _FINDING_HEADER_KEY:
-            d3_meta_found.setdefault(f_name, False)
-            d3_evidence.setdefault(f_name, "D3: 请求异常，未完成 meta 扫描")
-
-    # ========== D4 + D5: 上下文过滤 + 置信度评分 ==========
-    # CSP frame-ancestors 覆盖 X-Frame-Options
-    csp_value = get_header_value(headers, "content-security-policy")
-    has_csp_frame_ancestors = bool(csp_value and "frame-ancestors" in csp_value.lower())
-    # Server 头是否经 CDN 设置（cloudflare/aws/aliyun 等会强制覆盖）
-    server_val = get_header_value(headers, "server") or ""
-    cdn_signatures = (
-        "cloudflare",
-        "cloudfront",
-        "aws",
-        "fastly",
-        "akamai",
-        "alicdn",
-        "qcloud",
-    )
-    is_cdn_server = (
-        any(s in server_val.lower() for s in cdn_signatures)
-        or bool(d3_meta_found.get("缺少 CSP")) is False
-        and any(
-            (k.lower() in ("cf-ray", "x-amz-cf-id", "x-served-by", "x-cache"))
-            for k in (headers or {}).keys()
-        )
-    )
-    # D0：用户提供的已知 CDN 列表命中 → 也视为 CDN
-    is_cdn_server = is_cdn_server or bool(d0_match.get("Server 头由 CDN 注入", False))
-
-    for f in findings or []:
-        name = f.get("name", "")
-        h_key = _FINDING_HEADER_KEY.get(name)
-        # 非安全头类 finding（如 Server 信息泄露、敏感路径、CORS、Cookie、SSL/TLS、信息泄露）走专用维度
-        if h_key is None:
-            # ===== D6: 敏感路径暴露 =====
-            if "敏感路径" in name or "敏感文件" in name:
-                # 汇总 D6 结果
-                if d6_map:
-                    # 全部路径都 reproducible + content_confirmed → 95
-                    all_repro = all(v.get("reproducible") for v in d6_map.values())
-                    all_content = all(
-                        v.get("content_confirmed") for v in d6_map.values()
-                    )
-                    any_ok = any((v.get("ok_count") or 0) >= 1 for v in d6_map.values())
-                    if all_repro and all_content:
-                        confidence = 95
-                        reason = f"D6: {len(d6_map)} 条路径 2次重访均稳定且内容特征命中"
-                    elif any_ok:
-                        # 部分路径 1/2 命中 / 部分路径 2/2 命中但内容未确认
-                        confidence = 70
-                        hit = sum((v.get("ok_count") or 0) for v in d6_map.values())
-                        total = 2 * len(d6_map)
-                        reason = f"D6: 部分路径 2次重访可重现（命中 {hit}/{total} 次）"
-                    else:
-                        confidence = 50
-                        reason = (
-                            "D6: 路径未稳定重现（首次命中但重访失败），建议人工确认"
-                        )
-                    evidences = "; ".join(
-                        v.get("evidence", "") for v in d6_map.values()
-                    )
-                    result[name] = {
-                        "verified": confidence >= 60,
-                        "confidence": confidence,
-                        "reason": reason,
-                        "evidence_d1_d5": evidences or "D6: 无可重访的暴露路径",
-                    }
-                else:
-                    # 没有 sensitive_paths 数据，原始 finding
-                    result[name] = {
-                        "verified": True,
-                        "confidence": 80,
-                        "reason": "原始 finding，未提供 sensitive_paths 数据做交叉验证",
-                        "evidence_d1_d5": "D6: 跳过（无 sensitive_paths）",
-                    }
-                continue
-
-            # ===== D7+D8: CORS 通配符 =====
-            if "CORS" in name:
-                d78_ev = (
-                    d78_cors.get("evidence", "") if isinstance(d78_cors, dict) else ""
-                )
-                main_wild = (
-                    d78_cors.get("allow_origin_wildcard_in_main", False)
-                    if isinstance(d78_cors, dict)
-                    else False
-                )
-                sub_wild = (
-                    d78_cors.get("allow_origin_wildcard_in_sub", False)
-                    if isinstance(d78_cors, dict)
-                    else False
-                )
-                allow_creds = (
-                    d78_cors.get("allow_credentials", False)
-                    if isinstance(d78_cors, dict)
-                    else False
-                )
-                if main_wild and sub_wild:
-                    confidence = 95 if not allow_creds else 98
-                    reason = "D7+D8: 主响应+子资源 ACAO 都为 *，通配符在多端真实存在"
-                    if allow_creds:
-                        reason += "；D8: 同时启用 Allow-Credentials，极高风险"
-                elif main_wild:
-                    confidence = 70
-                    reason = "D7: 仅主响应 ACAO 为 *，子资源未命中（部分 CORS 配置）"
-                elif sub_wild:
-                    confidence = 70
-                    reason = "D7: 仅子资源 ACAO 为 *（罕见，CDN/静态资源配置）"
-                else:
-                    # 重访未发现 * → 可能是单次边界情况
-                    confidence = 50
-                    reason = "D7: 重访未发现 ACAO=*，可能是单次边界情况，建议人工确认"
-                result[name] = {
-                    "verified": confidence >= 60,
-                    "confidence": confidence,
-                    "reason": reason,
-                    "evidence_d1_d5": d78_ev or "D7/D8: 未执行（CORS 探针异常）",
-                }
-                continue
-
-            # ===== D9: Cookie 安全配置不足 =====
-            if "Cookie" in name:
-                d9_ev = (
-                    d9_cookie.get("evidence", "") if isinstance(d9_cookie, dict) else ""
-                )
-                missing_sec = (
-                    d9_cookie.get("missing_secure", 0)
-                    if isinstance(d9_cookie, dict)
-                    else 0
-                )
-                missing_htt = (
-                    d9_cookie.get("missing_httponly", 0)
-                    if isinstance(d9_cookie, dict)
-                    else 0
-                )
-                missing_samesite = (
-                    d9_cookie.get("missing_samesite", 0)
-                    if isinstance(d9_cookie, dict)
-                    else 0
-                )
-                ss_none_no_sec = (
-                    d9_cookie.get("samesite_none_without_secure", 0)
-                    if isinstance(d9_cookie, dict)
-                    else 0
-                )
-                with_cookie = (
-                    d9_cookie.get("with_cookie", 0)
-                    if isinstance(d9_cookie, dict)
-                    else 0
-                )
-                if with_cookie == 0:
-                    # 没有 Set-Cookie，可能是 API/纯静态
-                    confidence = 50
-                    reason = "D9: 3 次请求均未带回 Set-Cookie，可能是无 Cookie 站点"
-                elif missing_sec == with_cookie and missing_htt == with_cookie:
-                    # 3 次都缺 Secure 和 HttpOnly
-                    confidence = 95
-                    reason = (
-                        f"D9: {with_cookie}/3 次请求 Cookie 同时缺 Secure 和 HttpOnly"
-                    )
-                elif missing_sec >= 1 or missing_htt >= 1 or missing_samesite >= 1:
-                    confidence = 60
-                    reason = f"D9: 3 次请求中部分缺 Secure/HttpOnly/SameSite（缺 Secure {missing_sec} 次，缺 HttpOnly {missing_htt} 次，缺 SameSite {missing_samesite} 次）"
-                else:
-                    confidence = 70
-                    reason = "D9: Cookie 标志基本完整（仅 1 次轻微缺失）"
-                # SameSite=None 不带 Secure 是严重错误（浏览器会拒绝）
-                if ss_none_no_sec > 0:
-                    confidence = max(confidence, 90)
-                    reason += f"；SameSite=None 未配合 Secure（{ss_none_no_sec} 次），现代浏览器将拒绝此 Cookie"
-                result[name] = {
-                    "verified": confidence >= 60,
-                    "confidence": confidence,
-                    "reason": reason,
-                    "evidence_d1_d5": d9_ev or "D9: 未执行",
-                }
-                continue
-
-            # ===== D10: 弱 SSL/TLS 配置 =====
-            if "SSL" in name or "TLS" in name or "弱" in name:
-                d10_ev = (
-                    d10_ssl.get("evidence", "") if isinstance(d10_ssl, dict) else ""
-                )
-                reachable = (
-                    d10_ssl.get("reachable", False)
-                    if isinstance(d10_ssl, dict)
-                    else False
-                )
-                weak = (
-                    d10_ssl.get("weak", False) if isinstance(d10_ssl, dict) else False
-                )
-                if "证书已过期" in name or "过期" in name:
-                    # 证书过期：用 D10 reachable + D4 上下文判断
-                    if reachable:
-                        confidence = 80
-                        reason = "D10: 站点 HTTPS 可达；证书过期需以原 SSL 探针结果为准"
-                    else:
-                        confidence = 60
-                        reason = "D10: 站点不可达，证书过期状态无法复验"
-                    result[name] = {
-                        "verified": True,
-                        "confidence": confidence,
-                        "reason": reason,
-                        "evidence_d1_d5": d10_ev,
-                    }
-                elif "即将过期" in name:
-                    result[name] = {
-                        "verified": True,
-                        "confidence": 75,
-                        "reason": "D10: 证书剩余天数 < 30，需续期",
-                        "evidence_d1_d5": d10_ev,
-                    }
-                else:
-                    # 弱 SSL/TLS 配置
-                    if weak and reachable:
-                        confidence = 95
-                        reason = f"D10: 重连确认协议弱（{d10_ssl.get('version', '')}）"
-                    elif reachable and not weak:
-                        confidence = 40
-                        reason = f"D10: 重连确认协议正常（{d10_ssl.get('version', '')}），原 finding 可能误报"
-                    else:
-                        confidence = 50
-                        reason = "D10: 重连失败，无法验证"
-                    result[name] = {
-                        "verified": confidence >= 60,
-                        "confidence": confidence,
-                        "reason": reason,
-                        "evidence_d1_d5": d10_ev,
-                    }
-                continue
-
-            # ===== D11: 信息泄露（HTML 注释 / Stack Trace / Debug 标记） =====
-            if "信息泄露" in name or "Stack Trace" in name or "stack" in name.lower():
-                if isinstance(d11_leak, dict) and any(d11_leak.values()):
-                    confidence = 95
-                    reason = (
-                        "D11: HTML 注释/Stack Trace/Debug 标记在首页 + 子页面同时发现"
-                    )
-                elif isinstance(d11_leak, dict):
-                    # 在 D3 html 中其实已有内容（首页），但子页面未命中
-                    confidence = 70
-                    reason = "D11: 仅在首页发现可疑模式（子页面未命中）"
-                else:
-                    confidence = 80
-                    reason = "原始 finding，未做 D11 多页面验证"
-                result[name] = {
-                    "verified": confidence >= 60,
-                    "confidence": confidence,
-                    "reason": reason,
-                    "evidence_d1_d5": f"D11: leak_patterns={d11_leak or {}}",
-                }
-                continue
-
-            # ===== D5 兜底：Server 头 / X-Powered-By =====
-            if "Server" in name or "X-Powered-By" in name:
-                # D5 误报防护：CDN 服务商设置，源站无法控制
-                if is_cdn_server:
-                    d0_note = d0_evidence.get(
-                        "Server 头由 CDN 注入",
-                        "D0: 检测到 CDN 特征头（CF-Ray/X-Cache 等），Server 头由 CDN 注入",
-                    )
-                    result[name] = {
-                        "verified": True,
-                        "confidence": 30,
-                        "reason": "CDN 服务商设置，源站无法控制",
-                        "evidence_d1_d5": d0_note,
-                    }
-                else:
-                    result[name] = {
-                        "verified": True,
-                        "confidence": 75,
-                        "reason": "D1: 检测到 Server 头泄露",
-                        "evidence_d1_d5": "D4: 非 CDN 环境，Server 头由源站控制",
-                    }
-                continue
-
-            # 其它 finding（未匹配到任何维度）保持 verified=True, confidence=80
-            result[name] = {
-                "verified": True,
-                "confidence": 80,
-                "reason": "原始 finding，未做交叉验证",
-                "evidence_d1_d5": "D5: 跳过交叉验证（未匹配到专用维度）",
-            }
-            continue
-
-        d1_missing = d1_missing_counts.get(name, 0)
-        d2_found = d2_present.get(name, False)
-        meta_found = d3_meta_found.get(name, False)
-        d1_text = d1_evidence.get(name, "")
-        d2_text = d2_evidence.get(name, "")
-        d3_text = d3_evidence.get(name, "")
-
-        # ========== D4: 上下文过滤 ==========
-        # HSTS 在 HTTP 站应 confidence=0（不报）
-        if h_key == "strict-transport-security" and not is_https_url:
-            result[name] = {
-                "verified": True,
-                "confidence": 0,
-                "reason": "HSTS 仅 HTTPS 有效，HTTP 站不适用",
-                "evidence_d1_d5": f"{d1_text}; D4: 当前 URL 为 HTTP，HSTS 不适用",
-            }
-            continue
-
-        # CSP / X-Frame-Options 在 HTTPS 优先
-        https_preference = ""
-        if (
-            h_key in ("content-security-policy", "strict-transport-security")
-            and not is_https_url
-        ):
-            https_preference = (
-                f" D4: 当前为 HTTP 协议，建议优先在 HTTPS 上配置 {h_key}。"
-            )
-
-        # X-Frame-Options 缺失但有 CSP frame-ancestors → 已覆盖
-        if h_key == "x-frame-options" and has_csp_frame_ancestors and not meta_found:
-            result[name] = {
-                "verified": True,
-                "confidence": 80,
-                "reason": "CSP frame-ancestors 已覆盖",
-                "evidence_d1_d5": f"{d1_text}; {d2_text}; {d3_text}; D4: CSP 已含 frame-ancestors，覆盖 X-Frame-Options",
-            }
-            continue
-
-        # CSP 缺失但有 meta CSP → confidence=95
-        if h_key == "content-security-policy" and meta_found:
-            result[name] = {
-                "verified": True,
-                "confidence": 95,
-                "reason": "通过 <meta http-equiv> 设置 CSP",
-                "evidence_d1_d5": f"{d1_text}; {d2_text}; {d3_text}; D4: meta http-equiv 兜底生效",
-            }
-            continue
-
-        # ========== D5: 置信度评分 ==========
-        # 维度命中数：D1（2次都缺 / 部分缺）、D2（子路径未发现）、D3（meta 未发现）
-        # 命中判定：2 次都缺 + 子路径没找到 + meta 也没找到 → 3 维命中
-        d1_full_match = d1_missing == 2  # 2 次都没出现
-        d1_partial = 0 < d1_missing < 2
-        d2_match = not d2_found
-        d3_match = not meta_found
-        dim_hits = sum(
-            [1 if d1_full_match else 0, 1 if d2_match else 0, 1 if d3_match else 0]
-        )
-
-        if dim_hits >= 3:
-            confidence = 95
-            confidence_reason = (
-                "D5: 3 维均命中（2次请求 + 子路径 + meta 扫描均未发现），高置信度"
-            )
-        elif dim_hits == 2:
-            confidence = 80
-            confidence_reason = "D5: 2 维命中，较高置信度"
-        elif d1_partial:
-            # 仅部分 D1 命中（D1 现在 0/1/2 次缺失），按 dim_hits 调整
-            confidence = 65
-            confidence_reason = "D5: 部分维度命中，中等置信度"
-        elif d1_full_match and dim_hits == 1:
-            # 1 个维度命中（仅 D1 命中，其他维度异常）
-            confidence = 70
-            confidence_reason = "D5: 仅 1 维命中，建议人工确认"
-        else:
-            # 没看到缺失（说明已配置），verified=False，置信度低
-            confidence = 30
-            confidence_reason = "D5: 未稳定复现缺失，置信度低"
-
-        evidence_str = f"{d1_text}; {d2_text}; {d3_text};{https_preference} {confidence_reason}".strip()
-        result[name] = {
-            "verified": True,
-            "confidence": confidence,
-            "reason": confidence_reason,
-            "evidence_d1_d5": evidence_str,
-        }
-
-    return result
-
-async def detect_auth_weaknesses(base_url: str) -> list[dict]:
-    """把登录页安全缺陷汇总成更明确的认证类 finding。"""
-    findings: list[dict] = []
-    try:
-        probe = await _probe_login_page_security(base_url)
-    except Exception as e:
-        logger.warning("Auth weakness probe failed on %s: %s", base_url[:120], e)
-        return findings
-
-    if not probe.get("login_page_found"):
-        return findings
-
-    issues = set(probe.get("issues") or [])
-    login_path = probe.get("login_path") or "/login"
-    evidence = {
-        "login_path": login_path,
-        "issues": sorted(issues),
-        "url": base_url[:200],
-    }
-
-    auth_issues = []
-    if "csrf_token_missing" in issues:
-        auth_issues.append("登录表单缺少 CSRF token")
-    if "login_page_no_xfo" in issues:
-        auth_issues.append("登录页缺少 X-Frame-Options")
-    if "login_page_no_autocomplete_off" in issues:
-        auth_issues.append("登录表单未关闭自动补全")
-
-    if auth_issues:
-        severity = "high" if "csrf_token_missing" in issues else "medium"
-        findings.append(
-            {
-                "name": "认证保护不足",
-                "severity": severity,
-                "level": "高风险" if severity == "high" else "中风险",
-                "level_zh": "高风险" if severity == "high" else "中风险",
-                "owasp": "A07:2021 - Identification and Authentication Failures",
-                "summary": "登录页缺少关键认证防护：" + "、".join(auth_issues),
-                "fix": "为登录表单补充 CSRF token、autocomplete=\"off\"、X-Frame-Options、SameSite Cookie，并配合 Origin/Referer 校验。",
-                "type": "auth_weakness",
-                "evidence": evidence,
-                "confidence_level": "高" if severity == "high" else "中",
-                "location": {
-                    "type": "login_form",
-                    "target": login_path,
-                    "detail": "登录页存在可见的认证防护缺陷",
-                },
-                "ai_advice": f"**漏洞**：认证保护不足\n**优先级**：{'高' if severity == 'high' else '中'}\n**影响**：{'、'.join(auth_issues)}\n**修复**：为登录表单加入 CSRF token、X-Frame-Options、autocomplete=\"off\" 和 SameSite Cookie。",
-            }
-        )
-
-    if "bruteforce_protection_missing" in issues:
-        findings.append(
-            {
-                "name": "登录防爆破不足",
-                "severity": "medium",
-                "level": "中风险",
-                "level_zh": "中风险",
-                "owasp": "A07:2021 - Identification and Authentication Failures",
-                "summary": "登录页未发现验证码、二次验证或明显的防爆破提示。",
-                "fix": "为登录与找回密码接口增加验证码、二次验证、IP/账号级限流、失败锁定和审计日志。",
-                "type": "bruteforce_protection",
-                "evidence": evidence,
-                "confidence_level": "中",
-                "location": {
-                    "type": "login_form",
-                    "target": login_path,
-                    "detail": "未发现明显的防爆破/多因素验证提示",
-                },
-                "ai_advice": "**漏洞**：登录防爆破不足\n**优先级**：中\n**影响**：未发现验证码、二次验证或明显的防爆破提示\n**修复**：增加验证码、限流、失败锁定和审计日志。",
-            }
-        )
-
-    return findings
-
-
-PROTECTED_PATH_HINTS = [
-    "/admin",
-    "/admin/dashboard",
-    "/dashboard",
-    "/account",
-    "/profile",
-    "/settings",
-    "/user",
-    "/user/profile",
-    "/api/me",
-    "/api/user",
-    "/api/account",
-    "/api/admin",
-]
-
-
-async def detect_unauthorized_access(base_url: str) -> list[dict]:
-    """探测是否存在未登录即可访问的敏感页面或接口。"""
-    findings: list[dict] = []
-    client = get_httpx_client()
-    parsed = urlparse(base_url)
-    origin = f"{parsed.scheme}://{parsed.netloc}"
-    protected_keywords = (
-        "dashboard",
-        "admin",
-        "account",
-        "profile",
-        "settings",
-        "logout",
-        "个人中心",
-        "用户中心",
-        "管理",
-        "权限",
-        "邮箱",
-        "role",
-        "permission",
-    )
-    login_keywords = (
-        "login",
-        "sign in",
-        "signin",
-        "authentication required",
-        "请先登录",
-        "请登录",
-    )
-    try:
-        for path in PROTECTED_PATH_HINTS:
-            try:
-                resp = await client.get(
-                    urljoin(origin, path),
-                    timeout=8.0,
-                    follow_redirects=True,
-                    headers={"User-Agent": "Mozilla/5.0"},
-                )
-                if resp.status_code in (401, 403):
-                    continue
-                body = _safe_read_body(resp)
-                body_lower = body.lower()
-                if any(term in body_lower for term in login_keywords):
-                    continue
-                if resp.status_code in (301, 302, 303, 307, 308):
-                    location = (resp.headers.get("location") or "").lower()
-                    if any(term in location for term in login_keywords):
-                        continue
-                if resp.status_code != 200:
-                    continue
-
-                has_sensitive_json = path.startswith("/api/") and (
-                    body.strip().startswith("{") or body.strip().startswith("[")
-                )
-                has_sensitive_text = any(term in body_lower for term in protected_keywords)
-                if not has_sensitive_json and not has_sensitive_text:
-                    continue
-
-                severity = "high" if path.startswith("/api/") or "admin" in path else "medium"
-                findings.append(
-                    {
-                        "name": "未授权访问风险",
-                        "severity": severity,
-                        "level": "高风险" if severity == "high" else "中风险",
-                        "level_zh": "高风险" if severity == "high" else "中风险",
-                        "owasp": "A01:2021 - Broken Access Control",
-                        "summary": f"未登录即可访问敏感路由 {path}。",
-                        "fix": "对敏感路由统一加认证中间件和权限校验，确保未登录返回 401/302，不要直接暴露管理页或用户信息接口。",
-                        "type": "unauthorized_access",
-                        "evidence": {
-                            "url": urljoin(origin, path)[:200],
-                            "status_code": resp.status_code,
-                            "excerpt": body[:240],
-                        },
-                        "confidence_level": "高" if has_sensitive_json else "中",
-                        "location": {
-                            "type": "route",
-                            "target": path,
-                            "detail": "匿名访问返回了敏感内容",
-                        },
-                        "ai_advice": f"**漏洞**：未授权访问风险\n**优先级**：{'高' if severity == 'high' else '中'}\n**影响**：匿名访问 {path} 返回了敏感内容\n**修复**：在路由层统一增加认证与对象级授权检查。",
-                    }
-                )
-            except Exception:
-                continue
-    except Exception as e:
-        logger.warning("Unauthorized access probe failed on %s: %s", base_url[:120], e)
-    return findings
 
     # ========== D14: A08 软件完整性 - SRI 子资源完整性检测 ==========
     async def _d14_sri_probe() -> dict[str, Any]:
@@ -11250,6 +10418,8 @@ class ScanAuthorizationRequest(BaseModel):
 @app.post("/api/authorization/confirm")
 async def api_confirm_scan_authorization(req: ScanAuthorizationRequest, request: Request, user: dict = Depends(require_login)) -> dict:
     """Record the operator's authorized scope before scanning."""
+    from app.audit import save_audit_log
+
     scope = req.target_scope.strip()
     if not scope.startswith(("http://", "https://")):
         scope = "https://" + scope
@@ -20208,6 +19378,8 @@ class DatabaseBackupRequest(BaseModel):
 @app.post("/api/admin/database/backup")
 async def api_database_backup(req: DatabaseBackupRequest, request: Request, user: dict = Depends(require_login)):
     """Create a consistent local database backup for an administrator."""
+    from app.audit import save_audit_log
+
     require_admin_user(user)
     require_admin_confirmation(request)
     if Path(req.filename).name != req.filename or not req.filename.lower().endswith(".db"):
@@ -20226,6 +19398,8 @@ async def api_database_backup(req: DatabaseBackupRequest, request: Request, user
 @app.post("/api/admin/database/restore")
 async def api_database_restore(request: Request, file: UploadFile = File(...), user: dict = Depends(require_login)):
     """Validate an uploaded backup; restore is staged with a pre-restore backup."""
+    from app.audit import save_audit_log
+
     require_admin_user(user)
     require_admin_confirmation(request)
     raw = await file.read(512 * 1024 * 1024 + 1)

@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import main  # noqa: E402
 from app.benchmark.runner import ConfusionMatrix, compute_metrics  # noqa: E402
 from app.plugins import ScanContext  # noqa: E402
-from app.plugins.detectors.business import FileUploadDetector  # noqa: E402
+from app.plugins.detectors import FileUploadDetector  # noqa: E402
 
 
 @pytest.mark.asyncio
@@ -67,7 +67,7 @@ async def test_upload_entry_signal_does_not_claim_executable_upload(monkeypatch)
             return httpx.Response(200, text=response_text)
 
         client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-        monkeypatch.setattr("app.plugins.detectors.business.httpx.AsyncClient", lambda **kwargs: client)
+        monkeypatch.setattr("app.plugins.detectors.src_adapter.httpx.AsyncClient", lambda **kwargs: client)
         return await FileUploadDetector().detect(ScanContext(url=url))
 
     positive = await scan(

@@ -20,33 +20,43 @@ rules:
     supported_depths: [quick, standard, deep]
 
   # 示例2: 检测暴露的管理端点
+  #
+  # 注意模式要写「具体端点」而不是 /admin 这种路径片段：正常站点首页放一个
+  # 「后台管理」链接是完全正常的，用 /admin 做匹配会把大量站点误判成管理端点暴露。
   - id: admin-endpoint-exposure
     name: 管理端点暴露
     severity: high
     type: broken_access_control
     cwe_id: CWE-538
     owasp_category: A01 访问控制失效
-    description: 检测响应中包含管理端点路径，可能存在未授权访问
+    description: 响应中直接给出可访问的运维/管理端点的具体路径，可能存在未授权访问
     match:
       response_patterns:
-        - "/admin"
-        - "/manage"
-        - "/console"
-        - "/actuator"
+        - "/actuator/env"
+        - "/actuator/heapdump"
+        - "/actuator/jolokia"
+        - "/manage/index"
+        - "/console/login"
+        - "/admin/dashboard"
+        - "/admin/users"
       response_status: [200]
     fix_suggestion: 限制管理端点的访问权限，添加认证和 IP 白名单
     confidence: medium
     supported_depths: [standard, deep]
 
   # 示例3: 检测弱密码策略
+  #
+  # 这里必须用 response_match_mode: all。若按默认的 any 组合，
+  # 'type="password"' 会在任何有登录表单的站点上命中，等于「有登录框就报弱密码」。
   - id: weak-password-policy
-    name: 弱密码策略检测
+    name: 密码长度限制被显式关闭
     severity: low
     type: logic_bypass
     cwe_id: CWE-521
     owasp_category: A07 认证失败
-    description: 登录页面的密码字段未设置最小长度要求
+    description: 密码输入框显式声明 minlength="0"（即主动关闭了长度下限校验）
     match:
+      response_match_mode: all
       response_patterns:
         - 'type="password"'
         - 'minlength="0"'
@@ -71,16 +81,19 @@ rules:
     supported_depths: [standard, deep]
 
   # 示例5: 检测 JavaScript 敏感信息
+  #
+  # 后半段的负向断言不能省：文档/示例代码里 api_key: "YOUR_API_KEY_HERE" 极常见，
+  # 没有它会把「占位符」当成真实凭据报出来。
   - id: js-sensitive-info
     name: JavaScript 中泄露敏感信息
     severity: high
     type: info_leak
     cwe_id: CWE-312
     owasp_category: A02 加密机制失效
-    description: JavaScript 代码中包含 API Key、Token 或密码等敏感信息
+    description: 代码中包含疑似真实的 API Key、Token 或密码字面量
     match:
       body_regex:
-        - '(?:api[_-]?key|api[_-]?secret|access[_-]?token|auth[_-]?token|password|passwd|secret)["\']?\s*[:=]\s*["\'][a-zA-Z0-9+/=]{16,}'
+        - '(?:api[_-]?key|api[_-]?secret|access[_-]?token|auth[_-]?token|password|passwd|secret)["'']?\s*[:=]\s*["''](?!your_|example|placeholder|sample|dummy|change_?me|replace|insert|xxxx|test_|<|\{|\[|\$)[a-zA-Z0-9+/=_-]{16,}'
     fix_suggestion: 将敏感信息移至服务端环境变量，前端通过 API 获取
     confidence: high
     supported_depths: [deep]

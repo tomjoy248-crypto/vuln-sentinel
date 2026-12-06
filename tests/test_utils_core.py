@@ -33,6 +33,7 @@ import utils  # noqa: E402
 from app import sarif  # noqa: E402
 from app.core import exceptions, input_validation, security_headers  # noqa: E402
 from app.core.response import CODE_MAP, error_response, success_response  # noqa: E402
+from app.core.version import VERSION  # noqa: E402
 from app.db import session  # noqa: E402
 
 # ---------------------------------------------------------------------------
@@ -441,7 +442,7 @@ def test_export_to_sarif_basic_structure():
     assert len(report["runs"]) == 1
     run = report["runs"][0]
     assert run["tool"]["driver"]["name"] == "Vuln Sentinel"
-    assert run["tool"]["driver"]["version"] == "12.0.2"
+    assert run["tool"]["driver"]["version"] == VERSION
     assert len(run["results"]) == 1
     assert run["invocations"][0]["executionSuccessful"] is True
 

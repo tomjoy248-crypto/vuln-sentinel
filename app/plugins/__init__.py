@@ -68,6 +68,110 @@ class FixSuggestion:
     risk_note: str = ""  # 风险提示
 
 
+class HeaderMap(dict):
+    """大小写不敏感的响应头映射。
+
+    HTTP 头名本身大小写不敏感（RFC 9110 §5.1），但扫描链路里两种写法并存：
+    ``scan_service`` 构造上下文时把键统一转小写，而 ``main.py`` 的历史探测函数、
+    以及部分检测器又按原始大小写取值（``headers.get("Strict-Transport-Security")``）。
+    两者一叠加，就会出现「响应里明明有这个头，检测器却判定缺失」的系统性误报。
+
+    这里把字典做成大小写不敏感：写入时保留首次写入的原始大小写（便于证据展示与
+    报文还原），查询、包含判断、删除一律按小写匹配。这样无论下游用哪种写法都能
+    取到值，不必逐处去改调用方。
+    """
+
+    def __init__(self, data: Any = None, **kwargs: Any) -> None:
+        super().__init__()
+        # 小写键 -> 实际使用的原始键
+        self._lower: dict[str, Any] = {}
+        if isinstance(data, dict):
+            pairs: Any = data.items()
+        elif data:
+            pairs = data
+        else:
+            pairs = ()
+        for key, value in pairs:
+            self[key] = value
+        for key, value in kwargs.items():
+            self[key] = value
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        if not isinstance(key, str):
+            dict.__setitem__(self, key, value)
+            return
+        lower = key.lower()
+        previous = self._lower.get(lower)
+        if previous is not None and previous != key:
+            # 同一头以不同大小写重复写入：保留最新的写法，避免出现两个键
+            dict.__delitem__(self, previous)
+        dict.__setitem__(self, key, value)
+        self._lower[lower] = key
+
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, str):
+            actual = self._lower.get(key.lower())
+            if actual is None:
+                raise KeyError(key)
+            return dict.__getitem__(self, actual)
+        return dict.__getitem__(self, key)
+
+    def __delitem__(self, key: Any) -> None:
+        if isinstance(key, str):
+            actual = self._lower.pop(key.lower(), None)
+            if actual is None:
+                raise KeyError(key)
+            dict.__delitem__(self, actual)
+            return
+        dict.__delitem__(self, key)
+
+    def __contains__(self, key: object) -> bool:
+        if isinstance(key, str):
+            return key.lower() in self._lower
+        return dict.__contains__(self, key)
+
+    def get(self, key: Any, default: Any = None) -> Any:  # type: ignore[override]
+        try:
+            return self[key]
+        except KeyError:
+            return default
+
+    def pop(self, key: Any, *args: Any) -> Any:  # type: ignore[override]
+        try:
+            value = self[key]
+        except KeyError:
+            if args:
+                return args[0]
+            raise
+        del self[key]
+        return value
+
+    def setdefault(self, key: Any, default: Any = None) -> Any:
+        if key not in self:
+            self[key] = default
+        return self[key]
+
+    def update(self, *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
+        other = args[0] if args else None
+        if isinstance(other, dict):
+            items: Any = other.items()
+        elif other:
+            items = other
+        else:
+            items = ()
+        for key, value in items:
+            self[key] = value
+        for key, value in kwargs.items():
+            self[key] = value
+
+    def copy(self) -> HeaderMap:
+        return HeaderMap(dict.items(self))
+
+    def raw(self) -> dict:
+        """转成保留原始大小写键的普通 dict（用于序列化/落库）。"""
+        return dict(dict.items(self))
+
+
 @dataclass
 class ScanContext:
     """扫描上下文，传递给每个检测器。"""
@@ -81,6 +185,19 @@ class ScanContext:
     depth: str = "standard"
     # 证据链：检测器可从中获取最近的请求/响应片段
     evidence_store: EvidenceStore | None = None
+    #: 目标页面的响应正文（HTML/JS/JSON）。
+    #:
+    #: 与 ``body`` 区分：``body`` 是「待扫描请求的请求体」，对 GET 首页恒为空字符串；
+    #: 而 SRI、前端供应链、API 路径暴露、OAuth 面、云存储泄露、OIDC 配置、目录列举、
+    #: 过期组件等检测器需要的是**页面正文**。早前这些检测器一律读 ``body``，等于
+    #: 永远读到空串、永远不产出结果（实测 9 个检测器长期静默）。
+    #: ``run_all`` 会在开跑前统一补齐，检测器直接读本字段即可。
+    html: str = ""
+
+    def __post_init__(self) -> None:
+        # 统一成大小写不敏感的映射，避免下游混用两种写法取值
+        if not isinstance(self.headers, HeaderMap):
+            self.headers = HeaderMap(self.headers or {})
 
 
 @dataclass
@@ -371,6 +488,37 @@ class DetectorRegistry:
     }
 
     @classmethod
+    async def ensure_page_html(cls, context: ScanContext) -> None:
+        """补齐目标页面正文，供需要分析 HTML 的检测器使用。
+
+        很多人以为 ``context.body`` 就是页面 HTML，于是九个检测器（SRI、前端供应链、
+        API 路径暴露、OAuth 面、云存储泄露、OIDC 配置、目录列举、过期组件、被动信息
+        暴露）全都读它。但 ``body`` 的语义是「待扫描请求的请求体」，GET 首页时恒为空，
+        这些检测器因此永远读到空串、永远不产出结果。
+
+        这里统一请求一次并写入 ``context.html``：既避免每个检测器各发一遍请求，
+        也让「页面正文」有一个语义明确的存放位置。
+        """
+        if context.html:
+            return
+        try:
+            import httpx
+
+            async with httpx.AsyncClient(follow_redirects=True, timeout=10.0) as client:
+                resp = await client.get(
+                    context.url,
+                    headers={
+                        "User-Agent": "Mozilla/5.0 (compatible; VulnSentinel)",
+                        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+                    },
+                )
+            if resp.status_code < 400:
+                context.html = (resp.text or "")[: 512 * 1024]
+        except Exception as exc:  # 取不到正文不影响其它检测器
+            logger.debug("ensure_page_html failed on %s: %s", context.url, exc)
+
+    @classmethod
     async def run_all(cls, context: ScanContext) -> dict[str, builtins.list[Finding]]:
         """并行运行所有启用的检测器。
 
@@ -384,6 +532,9 @@ class DetectorRegistry:
         Returns:
             字典：检测器名称 -> 发现的问题列表
         """
+        # 先补齐页面正文：依赖 HTML 的检测器都从这里读，缺了会静默不报
+        await cls.ensure_page_html(context)
+
         # 收集适用的检测器
         applicable: builtins.list[BaseVulnDetector] = []
         for detector in cls._detectors:

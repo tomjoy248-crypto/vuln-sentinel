@@ -17,6 +17,7 @@ os.environ["DB_NAME"] = "test.db"
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import main  # noqa: E402
+from app.core.version import VERSION  # noqa: E402
 
 os.makedirs("/tmp/v11-test", exist_ok=True)
 main.init_db()
@@ -260,8 +261,9 @@ def test_version():
     r = client.get("/api/version")
     assert r.status_code == 200
     body = r.json()
-    assert body["version"] == "12.0.2"
-    assert "12.0.2" in body["title"]
+    # 版本号唯一来源是 app/core/version.py，此处不再硬编码发布号
+    assert body["version"] == VERSION
+    assert VERSION in body["title"]
 
 
 # ============== Frontend asset ==============
@@ -270,8 +272,8 @@ def test_index_html_served():
     r = client.get("/")
     assert r.status_code == 200
     assert "Vuln Sentinel" in r.text
-    # 11-S 标题校验
-    assert "12.0.2" in r.text
+    # 静态入口的版本标识必须与后端一致（曾出现 index.html 停留在旧版本）
+    assert VERSION in r.text
 
 
 # ============== 11-S 新增能力：Public demo / Simulate fix / Verify fix diff / History delete ==============

@@ -164,7 +164,7 @@ class InfoLeakDetector(BaseVulnDetector):
         from src_scanner import detect_info_leak_src
 
         raw = await detect_info_leak_src(
-            context.url, context.headers, context.body or None
+            context.url, context.headers, context.html or context.body or None
         )
         return [old_finding_to_finding(r) for r in raw]
 
@@ -191,22 +191,16 @@ class SensitivePathDetectorPlugin(BaseVulnDetector):
     supported_depths = ["standard", "deep"]
 
     async def detect(self, context: ScanContext) -> list[Finding]:
-        sensitive_paths = [
-            "/.env",
-            "/.env.local",
-            "/.git/config",
-            "/.svn/entries",
-            "/config.php",
-            "/wp-config.php",
-            "/application.yml",
-            "/application.yaml",
-            "/docker-compose.yml",
-            "/web.config",
-            "/settings.py",
-            "/.npmrc",
-        ]
-        config_suffixes = (".env", ".env.local", ".git/config", ".svn/entries", ".php", ".yml", ".yaml", ".py", ".config", ".ini", ".json", ".toml")
-        markers = ("secret", "password", "passwd", "token", "jwt", "api_key", "apikey", "credentials", "database", "mysql", "postgres", "redis")
+        from src_scanner import (
+            SENSITIVE_CONFIG_SUFFIXES,
+            SENSITIVE_CONTENT_MARKERS,
+            SENSITIVE_PATHS,
+            _looks_like_fallback_page,
+        )
+
+        sensitive_paths = SENSITIVE_PATHS
+        config_suffixes = SENSITIVE_CONFIG_SUFFIXES
+        markers = SENSITIVE_CONTENT_MARKERS
         findings: list[Finding] = []
         origin = f"{urlparse(context.url).scheme}://{urlparse(context.url).netloc}"
         try:
@@ -218,6 +212,11 @@ class SensitivePathDetectorPlugin(BaseVulnDetector):
                         continue
                     body = resp.text.lower()
                     if resp.status_code != 200 or not body:
+                        continue
+                    # SPA 路由兜底页：任何路径都 200 吐首页 HTML，那不是配置暴露
+                    if _looks_like_fallback_page(
+                        resp.headers.get("content-type", ""), resp.text or ""
+                    ):
                         continue
                     if not any(marker in body for marker in markers):
                         continue
@@ -261,7 +260,7 @@ class OutdatedComponentDetector(BaseVulnDetector):
         from src_scanner import detect_outdated_components_src
 
         raw = await detect_outdated_components_src(
-            context.url, context.headers, context.body or None
+            context.url, context.headers, context.html or context.body or None
         )
         return [old_finding_to_finding(r) for r in raw]
 
@@ -333,6 +332,16 @@ class FileUploadDetector(BaseVulnDetector):
                     evidence_bits.append("url_path_looks_like_upload_endpoint")
                 if any(ind in body for ind in upload_indicators):
                     evidence_bits.append("upload_form_detected")
+                if any(
+                    token in body
+                    for token in (
+                        "multipart/form-data",
+                        'accept="image/',
+                        'accept="video/',
+                        'accept="audio/',
+                    )
+                ):
+                    evidence_bits.append("upload_restriction_hint")
                 if not evidence_bits:
                     return findings
                 try:
@@ -354,7 +363,7 @@ class FileUploadDetector(BaseVulnDetector):
                         description="页面或路径显示存在文件上传入口，需检查文件类型、大小、存储位置和执行权限。",
                         url=context.url,
                         location=VulnLocation(url=context.url, parameter="file", parameter_type="body", snippet="上传表单或上传端点"),
-                        evidence=Evidence(extra={"signals": evidence_bits, "status_code": resp.status_code}, response_raw=resp.text[:4000]),
+                        evidence=Evidence(extra={"signals": evidence_bits, "status_code": resp.status_code, "path": path_lower}, response_raw=resp.text[:4000]),
                         fix_suggestion="限制可上传文件类型、重命名文件、隔离存储目录并禁止可执行文件访问。",
                         confidence="medium" if "upload_accepted" not in evidence_bits else "high",
                         owasp_category="A01 访问控制失效",
@@ -368,33 +377,62 @@ class FileUploadDetector(BaseVulnDetector):
 
 
 class LogicBypassDetector(BaseVulnDetector):
-    """逻辑绕过检测插件。"""
+    """业务逻辑面提示插件。
+
+    业务逻辑漏洞（优惠券叠加、限额绕过、角色越权）必须结合具体业务规则人工验证，
+    自动化扫描没有可靠判据。这里只做「这个入口涉及业务逻辑，建议人工测」的提示，
+    不再输出 medium/high 的漏洞结论。
+
+    此前该检测器按「路径或页面里出现 admin / role / vip / limit 等词」直接报
+    medium/high，命中词越多级别越高。这等于「首页写了 '管理员登录' 就是逻辑绕过」，
+    属于纯关键词噪音，已在误报回归中确认必须改掉。
+    """
 
     name = "logic_bypass"
-    version = "1.0"
+    version = "1.1"
     supported_depths = ["standard", "deep"]
+
+    _PATH_SIGNALS = (
+        "admin",
+        "role",
+        "vip",
+        "coupon",
+        "discount",
+        "unlock",
+        "bypass",
+        "limit",
+        "permission",
+        "privilege",
+    )
 
     async def detect(self, context: ScanContext) -> list[Finding]:
         path_lower = urlparse(context.url).path.lower()
-        body_lower = (context.body or "").lower()
-        signals = ["admin", "role", "vip", "coupon", "discount", "unlock", "bypass", "limit", "permission", "privilege"]
-        matched = [token for token in signals if token in path_lower or token in body_lower]
+        matched = [token for token in self._PATH_SIGNALS if token in path_lower]
         if not matched:
             return []
-        severity = "medium" if len(matched) < 2 else "high"
+
         return [
             Finding(
-                title="逻辑绕过风险",
+                title="业务逻辑入口，建议人工验证服务端校验",
                 type="logic_bypass",
-                severity=severity,
-                description="页面或路径暴露出角色切换、权限控制、优惠码或解锁类逻辑，建议补齐服务端校验。",
+                severity="info",
+                description=(
+                    f"URL 路径涉及 {', '.join(matched)} 等业务逻辑语义。"
+                    "此类缺陷（越权、限额绕过、优惠叠加）取决于具体业务规则，"
+                    "自动化扫描无法判定，建议人工针对该入口做越权与重放测试。"
+                ),
                 url=context.url,
-                location=VulnLocation(url=context.url, parameter="", parameter_type="path", snippet=path_lower or "page"),
+                location=VulnLocation(
+                    url=context.url,
+                    parameter="",
+                    parameter_type="path",
+                    snippet=path_lower or "page",
+                ),
                 evidence=Evidence(extra={"signals": matched}),
                 fix_suggestion="所有关键状态变更都必须在服务端重新校验权限与业务约束。",
-                confidence="medium",
+                confidence="low",
                 owasp_category="A04 不安全设计",
-                cwe_id="CWE-693",
+                cwe_id="CWE-840",
                 fix=FixSuggestion(generic="把关键业务校验放在服务端，避免仅靠前端控制。"),
             )
         ]

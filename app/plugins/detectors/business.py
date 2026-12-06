@@ -12,6 +12,7 @@ import httpx
 
 from app.plugins import BaseVulnDetector, Evidence, Finding, FixSuggestion, ScanContext, VulnLocation
 from app.plugins._compat import old_finding_to_finding
+from app.plugins.probe_guard import is_generic_fallback, looks_like_html_document
 
 
 async def _get_text(client: httpx.AsyncClient, url: str) -> tuple[int, str, dict[str, str]]:
@@ -30,7 +31,13 @@ class AuthWeaknessDetector(BaseVulnDetector):
         from main import detect_auth_weaknesses
 
         raw = await detect_auth_weaknesses(context.url)
-        return [old_finding_to_finding(item) for item in raw]
+        # 只取认证防护本身的结论。防爆破那条由 bruteforce_protection 检测器负责，
+        # 两个检测器都调同一个探测函数，不过滤会让同一问题在报告里出现两次。
+        return [
+            old_finding_to_finding(item)
+            for item in raw
+            if item.get("type") == "auth_weakness"
+        ]
 
 
 class BruteforceProtectionDetector(BaseVulnDetector):
@@ -185,6 +192,13 @@ class SensitiveConfigExposureDetector(BaseVulnDetector):
                         continue
                     if not body or len(body) < 8:
                         continue
+                    # 站点对任意路径都返 200（前端路由兜底 / 网关统一页）时，
+                    # 这里拿到的就是首页，不是那个配置文件
+                    if await is_generic_fallback(client, origin, status, body):
+                        continue
+                    # 配置文件、日志都不可能是 HTML 文档
+                    if looks_like_html_document(headers.get("content-type", ""), body):
+                        continue
                     if not markers.search(body):
                         continue
                     findings.append(
@@ -216,109 +230,6 @@ class SensitiveConfigExposureDetector(BaseVulnDetector):
         except Exception:
             return findings
         return findings
-
-
-class FileUploadDetector(BaseVulnDetector):
-    """文件上传风险检测。"""
-
-    name = "file_upload"
-    version = "1.0"
-    supported_depths = ["standard", "deep"]
-
-    async def detect(self, context: ScanContext) -> list[Finding]:
-        url = context.url
-        path_lower = urlparse(url).path.lower()
-        upload_paths = ["/upload", "/file", "/attach", "/media", "/image", "/avatar"]
-        indicators = ["type=\"file\"", "enctype=\"multipart/form-data\"", "fileupload", "upload"]
-        findings: list[Finding] = []
-        try:
-            async with httpx.AsyncClient(follow_redirects=True, headers=context.headers or None) as client:
-                status, body, _ = await _get_text(client, url)
-                body_lower = body.lower()
-                score = 0
-                evidence_bits: list[str] = []
-                if any(token in path_lower for token in upload_paths):
-                    score += 30
-                    evidence_bits.append("url_path_looks_like_upload_endpoint")
-                if any(ind in body_lower for ind in indicators):
-                    score += 45
-                    evidence_bits.append("upload_form_detected")
-                if any(token in body_lower for token in ("multipart/form-data", "accept=\"image/", "accept=\"video/", "accept=\"audio/")):
-                    score += 10
-                    evidence_bits.append("upload_restriction_hint")
-                if evidence_bits:
-                    # 轻量复测：如果当前 URL 支持 multipart POST，进一步提高置信度
-                    try:
-                        resp = await client.post(
-                            url,
-                            files={"file": ("test.txt", b"test content", "text/plain")},
-                            follow_redirects=False,
-                            timeout=8.0,
-                        )
-                        if resp.status_code in (200, 201, 202):
-                            score += 25
-                            evidence_bits.append("upload_accepted")
-                    except Exception:
-                        pass
-                    findings.append(
-                        Finding(
-                            title="文件上传风险",
-                            type="file_upload",
-                            severity="medium" if score < 60 else "high",
-                            description="页面或路径显示存在文件上传入口，需检查文件类型、大小、存储位置和执行权限。",
-                            url=url,
-                            location=VulnLocation(url=url, parameter="file", parameter_type="body", snippet="上传表单或上传端点"),
-                            evidence=Evidence(extra={
-                                "path": path_lower,
-                                "signals": evidence_bits,
-                                "status_code": status,
-                            }, response_raw=body[:4000]),
-                            fix_suggestion="限制可上传文件类型、重命名文件、隔离存储目录并禁止可执行文件访问。",
-                            confidence="medium" if score < 60 else "high",
-                            owasp_category="A01 访问控制失效",
-                            cwe_id="CWE-434",
-                            fix=FixSuggestion(generic="对上传文件做类型白名单、重命名与隔离存储。"),
-                        )
-                    )
-        except Exception:
-            return findings
-        return findings
-
-
-class LogicBypassDetector(BaseVulnDetector):
-    """逻辑绕过风险检测。"""
-
-    name = "logic_bypass"
-    version = "1.0"
-    supported_depths = ["standard", "deep"]
-
-    async def detect(self, context: ScanContext) -> list[Finding]:
-        url = context.url
-        path_lower = urlparse(url).path.lower()
-        body_lower = (context.body or "").lower()
-        signals = [
-            "admin", "role", "vip", "coupon", "discount", "unlock", "bypass", "limit", "permission", "privilege",
-        ]
-        evidence_bits = [token for token in signals if token in path_lower or token in body_lower]
-        if not evidence_bits:
-            return []
-        severity = "medium" if len(evidence_bits) < 2 else "high"
-        return [
-            Finding(
-                title="逻辑绕过风险",
-                type="logic_bypass",
-                severity=severity,
-                description="页面或路径暴露出角色切换、权限控制、优惠码或解锁类逻辑，建议补齐服务端校验。",
-                url=url,
-                location=VulnLocation(url=url, parameter="", parameter_type="path", snippet=path_lower or "page"),
-                evidence=Evidence(extra={"signals": evidence_bits}),
-                fix_suggestion="所有关键状态变更都必须在服务端重新校验权限与业务约束。",
-                confidence="medium",
-                owasp_category="A04 不安全设计",
-                cwe_id="CWE-693",
-                fix=FixSuggestion(generic="把关键业务校验放在服务端，避免仅靠前端控制。"),
-            )
-        ]
 
 
 def _origin(url: str) -> str:

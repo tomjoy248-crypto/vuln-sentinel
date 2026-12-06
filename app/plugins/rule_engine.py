@@ -31,14 +31,23 @@ import re
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
-from app.plugins import BaseVulnDetector, Finding, ScanContext
+from app.plugins import BaseVulnDetector, Evidence, Finding, ScanContext
 
 logger = logging.getLogger("vuln_sentinel.rule_engine")
 
 
 @dataclass
 class MatchConfig:
-    """规则匹配配置。"""
+    """规则匹配配置。
+
+    ``response_match_mode`` 决定 ``response_patterns`` 里多个模式的组合方式：
+
+    - ``any``（默认）：命中任意一个即算匹配。适合「响应里出现任一敏感路径」这类规则。
+    - ``all``：必须全部命中。适合「同时具备 A 和 B 才构成问题」这类规则，
+      例如「页面有密码框」本身不是问题，只有「密码框且显式声明 minlength=0」才是。
+
+    默认保持 ``any`` 以兼容既有规则文件。
+    """
 
     param_names: list[str] = field(default_factory=list)
     param_patterns: list[str] = field(default_factory=list)
@@ -46,9 +55,15 @@ class MatchConfig:
     response_status: list[int] = field(default_factory=list)
     header_patterns: dict[str, str] = field(default_factory=dict)
     body_regex: list[str] = field(default_factory=list)
+    response_match_mode: str = "any"
 
     @classmethod
     def from_dict(cls, data: dict) -> MatchConfig:
+        mode = str(data.get("response_match_mode", "any") or "any").strip().lower()
+        if mode not in ("any", "all"):
+            raise ValueError(
+                f"response_match_mode 只能是 any 或 all，收到 {mode!r}"
+            )
         return cls(
             param_names=data.get("param_names", []),
             param_patterns=data.get("param_patterns", []),
@@ -56,6 +71,7 @@ class MatchConfig:
             response_status=data.get("response_status", []),
             header_patterns=data.get("header_patterns", {}),
             body_regex=data.get("body_regex", []),
+            response_match_mode=mode,
         )
 
 
@@ -245,14 +261,22 @@ class YAMLRuleDetector(BaseVulnDetector):
 
             body = resp.text.lower()
 
-            # 响应模式匹配
-            for pattern in match.response_patterns:
-                if pattern.lower() in body:
+            # 响应模式匹配。all 模式下必须全部命中才算成立，
+            # 否则「页面有密码框」这种普遍事实会单独触发「弱密码策略」结论。
+            if match.response_patterns:
+                hits = [p for p in match.response_patterns if p.lower() in body]
+                if match.response_match_mode == "all":
+                    satisfied = len(hits) == len(match.response_patterns)
+                else:
+                    satisfied = bool(hits)
+                if satisfied:
                     return self._build_finding(
                         rule,
                         context,
                         evidence={
-                            "matched_pattern": pattern,
+                            "matched_pattern": hits[0] if hits else "",
+                            "matched_patterns": hits,
+                            "match_mode": match.response_match_mode,
                             "status_code": resp.status_code,
                             "url": context.url,
                         },
@@ -279,14 +303,27 @@ class YAMLRuleDetector(BaseVulnDetector):
     def _build_finding(
         self, rule: CustomRule, context: ScanContext, evidence: dict | None = None
     ) -> Finding:
-        """构建 Finding 对象。"""
+        """构建 Finding 对象。
+
+        注意：evidence 必须包成 Evidence 对象。早前这里直接塞 dict，
+        虽然构造能通过，但 to_dict() 访问 evidence.request_raw 时会 AttributeError，
+        导致命中的自定义规则在报告阶段整条丢失。
+        """
+        payload = dict(evidence or {})
+        matched = str(
+            payload.pop("matched_pattern", "") or payload.pop("matched_regex", "") or ""
+        )
         return Finding(
             title=rule.name,
             type=rule.type,
             severity=rule.severity,
             description=rule.description or f"自定义规则 {rule.id} 命中",
             url=context.url,
-            evidence=evidence or {"rule_id": rule.id},
+            evidence=Evidence(
+                matched_signature=matched,
+                payload=rule.payload,
+                extra={"rule_id": rule.id, **payload},
+            ),
             fix_suggestion=rule.fix_suggestion or "请根据业务场景手动修复",
             confidence=rule.confidence,
             owasp_category=rule.owasp_category,

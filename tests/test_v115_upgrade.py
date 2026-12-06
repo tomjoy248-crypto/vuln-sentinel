@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main as M
+from app.core.version import VERSION
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -23,7 +24,7 @@ def client():
 # ============================================================
 def test_settings_app_version_is_current_release():
     """Settings.app_version 应为当前发布版本"""
-    assert M.settings.app_version == "12.0.2"
+    assert M.settings.app_version == VERSION
 
 
 def test_settings_app_title_is_v11_5():
@@ -37,8 +38,8 @@ def test_api_version_endpoint_returns_current_release():
     r = client.get("/api/version")
     assert r.status_code == 200
     body = r.json()
-    assert body.get("version") == "12.0.2", f"got {body.get('version')}"
-    assert "12.0.2" in body.get("title", "")
+    assert body.get("version") == VERSION, f"got {body.get('version')}"
+    assert VERSION in body.get("title", "")
 
 
 def test_health_endpoint_works():

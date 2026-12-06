@@ -6,12 +6,59 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from urllib.parse import parse_qs, unquote, urljoin, urlparse
 
 import httpx
 
 from app.plugins import BaseVulnDetector, Evidence, Finding, ScanContext, VulnLocation
+from app.plugins.probe_guard import is_generic_fallback, looks_like_html_document
+
+logger = logging.getLogger("vuln_sentinel.plugins.builtin")
+
+#: 这些词在几乎任何页面上都有，不能当作「某个端点存在」的证据。
+#: 端点特征词里混入 "login" / "dashboard" 这类泛化词时，登录页兜底、后台首页兜底
+#: 都会被判成对应产品面板暴露——实测一次就能刷出十几条 high。
+_GENERIC_ENDPOINT_MARKERS = frozenset(
+    {
+        "login",
+        "log in",
+        "signin",
+        "dashboard",
+        "version",
+        "settings",
+        "title",
+        "name",
+        "url",
+        "id",
+        "type",
+        "status",
+        "state",
+        "image",
+        "size",
+        "subject",
+        "endpoint",
+        "provider",
+        "database",
+        "commit",
+        "metadata",
+        "ready",
+        "healthy",
+        "global",
+        "details",
+        "components",
+        "environment",
+        "build history",
+        "overall",
+        "login page",
+        "main org",
+        "timezone",
+        "email",
+        "role",
+        "theme",
+    }
+)
 
 
 def _lower_header_map(headers: dict[str, str]) -> dict[str, str]:
@@ -540,7 +587,7 @@ class SRIIntegrityDetector(BaseVulnDetector):
 
     async def detect(self, context: ScanContext) -> list[Finding]:
         """检测跨域 script / stylesheet 是否缺少 integrity 属性。"""
-        body = context.body or ""
+        body = context.html or context.body or ""
         if not body:
             return []
 
@@ -602,7 +649,7 @@ class FrontendSupplyChainDetector(BaseVulnDetector):
 
     async def detect(self, context: ScanContext) -> list[Finding]:
         """检测 HTTPS 页面明文资源与未固定版本的第三方前端依赖。"""
-        body = context.body or ""
+        body = context.html or context.body or ""
         if not body:
             return []
 
@@ -762,17 +809,13 @@ class LoginSurfaceDetector(BaseVulnDetector):
                         continue
 
                     form_html = _extract_first_form(body)
-                    form_lower = form_html.lower()
                     body_lower = body.lower()
                     issues: list[str] = []
 
                     if form_html:
-                        if (
-                            'autocomplete="off"' not in form_lower
-                            and "autocomplete='off'" not in form_lower
-                        ):
-                            issues.append("login_page_no_autocomplete_off")
-
+                        # 不再判定 autocomplete=off：现代浏览器普遍忽略该属性，
+                        # 主流指南反而要求标注 username / current-password 以便
+                        # 密码管理器填充。把它当缺陷会命中几乎所有正规站点。
                         csrf_found = False
                         for input_tag in re.findall(r"<input[^>]*>", form_html, re.IGNORECASE):
                             tag_lower = input_tag.lower()
@@ -823,8 +866,9 @@ class LoginSurfaceDetector(BaseVulnDetector):
                         auth_issues.append("登录表单缺少 CSRF token")
                     if "login_page_no_xfo" in issues:
                         auth_issues.append("登录页缺少 X-Frame-Options 或 frame-ancestors")
-                    if "login_page_no_autocomplete_off" in issues:
-                        auth_issues.append("登录表单未关闭自动补全")
+                    # 不再把「未设置 autocomplete=off」算作认证缺陷：这是过时建议，
+                    # 现代浏览器普遍忽略，主流指南反过来要求标注 username /
+                    # current-password 以便密码管理器填充。
 
                     if auth_issues:
                         severity = "high" if "csrf_token_missing" in issues else "medium"
@@ -856,12 +900,20 @@ class LoginSurfaceDetector(BaseVulnDetector):
                         )
 
                     if "bruteforce_protection_missing" in issues:
+                        # 登录页 HTML 里没有「验证码」字样，只能说明表单上没暴露验证码
+                        # 入口。验证码常在多次失败后才出现，限流通常在网关/WAF 层，
+                        # 两者都不在页面里。据此报 medium 是猜测，改为提示级。
                         findings.append(
                             Finding(
-                                title="登录防爆破不足",
+                                title="登录表单未见验证码或二次验证入口",
                                 type="bruteforce_protection",
-                                severity="medium",
-                                description="登录页面未发现明显的验证码、二次验证或其他防爆破提示，自动化撞库与口令尝试成本较低。",
+                                severity="info",
+                                description=(
+                                    "登录页 HTML 中未发现验证码或二次验证字样。"
+                                    "这只是页面层的观察结果，不代表站点没有防爆破能力："
+                                    "验证码常在多次失败后才出现，限流也常配置在网关层。"
+                                    "如需确认，请对失败登录的响应码与频次做人工验证。"
+                                ),
                                 url=login_url,
                                 location=VulnLocation(
                                     url=login_url,
@@ -874,7 +926,7 @@ class LoginSurfaceDetector(BaseVulnDetector):
                                     response_raw=body[:4000],
                                 ),
                                 fix_suggestion="为登录与找回密码流程增加验证码、二次验证、失败锁定、账号/IP 维度限流和审计日志。",
-                                confidence="medium",
+                                confidence="low",
                                 owasp_category="A07 身份识别与认证失败",
                                 cwe_id="CWE-307",
                             )
@@ -1125,7 +1177,7 @@ class PassiveExposureDetector(BaseVulnDetector):
 
     async def detect(self, context: ScanContext) -> list[Finding]:
         """检测 source map、调试标记和堆栈信息。"""
-        body = context.body or ""
+        body = context.html or context.body or ""
         if not body:
             return []
 
@@ -1215,7 +1267,7 @@ class ApiSurfaceExposureDetector(BaseVulnDetector):
 
     async def detect(self, context: ScanContext) -> list[Finding]:
         """检测页面源码是否显式暴露 API 路径。"""
-        body = context.body or ""
+        body = context.html or context.body or ""
         if not body:
             return []
 
@@ -1288,7 +1340,7 @@ class OAuthSurfaceDetector(BaseVulnDetector):
     supported_depths = ["standard", "deep"]
 
     async def detect(self, context: ScanContext) -> list[Finding]:
-        body = context.body or ""
+        body = context.html or context.body or ""
         if not body:
             return []
 
@@ -1864,7 +1916,7 @@ class CloudStorageExposureDetector(BaseVulnDetector):
         return list(targets.values())
 
     async def detect(self, context: ScanContext) -> list[Finding]:
-        body = context.body or ""
+        body = context.html or context.body or ""
         if not body:
             return []
 
@@ -1955,7 +2007,7 @@ class CloudStorageSecretExposureDetector(BaseVulnDetector):
     supported_depths = ["standard", "deep"]
 
     async def detect(self, context: ScanContext) -> list[Finding]:
-        body = context.body or ""
+        body = context.html or context.body or ""
         if not body:
             return []
 
@@ -2085,7 +2137,7 @@ class OIDCDiscoveryConfigDetector(BaseVulnDetector):
 
     def _candidate_urls(self, context: ScanContext) -> list[str]:
         origin = f"{urlparse(context.url).scheme}://{urlparse(context.url).netloc}"
-        body = context.body or ""
+        body = context.html or context.body or ""
         urls: list[str] = []
         for pattern in self._discovery_patterns:
             for match in re.finditer(pattern, body, re.I):
@@ -2434,11 +2486,26 @@ class SensitiveEndpointDetector(BaseVulnDetector):
 
                     if resp.status_code != 200:
                         continue
-                    body = (resp.text or "").lower()
+                    raw_text = resp.text or ""
+                    # 站点对任意路径都返 200 时，这里返回的就是首页，不是那个端点
+                    if await is_generic_fallback(
+                        client, origin, resp.status_code, raw_text
+                    ):
+                        continue
+                    body = raw_text.lower()
                     matched_markers = [
                         marker for marker in markers if marker.lower() in body
                     ]
                     if len(matched_markers) < min_markers:
+                        continue
+                    # 泛化词只在 HTML 响应里降级：JSON 接口里出现 "login" / "email"
+                    # 这类键名是有意义的；HTML 页面里则谁都有，不能单独作为证据。
+                    content_type = (resp.headers.get("content-type") or "").lower()
+                    is_json = "json" in content_type or body.lstrip()[:1] in ("{", "[")
+                    if not is_json and not any(
+                        marker.lower() not in _GENERIC_ENDPOINT_MARKERS
+                        for marker in matched_markers
+                    ):
                         continue
 
                     findings.append(
@@ -2546,6 +2613,16 @@ class BackupExposureDetector(BaseVulnDetector):
                     body = (resp.text or "").lower()
                     if resp.status_code != 200 or not body:
                         continue
+                    # 站点对任意路径都返 200（兜底页 / 前端路由）→ 不是备份文件
+                    if await is_generic_fallback(
+                        client, origin, resp.status_code, resp.text or ""
+                    ):
+                        continue
+                    # 备份包 / SQL / 配置都不可能是 HTML 文档
+                    if looks_like_html_document(
+                        resp.headers.get("content-type", ""), resp.text or ""
+                    ):
+                        continue
                     if len(body) < 20 and not any(marker in body for marker in markers):
                         continue
 
@@ -2598,9 +2675,9 @@ class DiscoverySurfaceDetector(BaseVulnDetector):
         """检测 robots.txt / sitemap.xml 是否暴露敏感入口。"""
         origin = f"{urlparse(context.url).scheme}://{urlparse(context.url).netloc}"
         targets = [
-            ("/robots.txt", "robots.txt 暴露敏感路径", "medium", "robots"),
-            ("/sitemap.xml", "sitemap.xml 暴露敏感页面", "medium", "sitemap"),
-            ("/sitemap_index.xml", "sitemap.xml 暴露敏感页面", "low", "sitemap"),
+            ("/robots.txt", "robots.txt 列出了管理或内部路径", "info", "robots"),
+            ("/sitemap.xml", "sitemap.xml 列出了内部页面", "info", "sitemap"),
+            ("/sitemap_index.xml", "sitemap.xml 列出了内部页面", "info", "sitemap"),
         ]
 
         findings: list[Finding] = []
@@ -2627,16 +2704,22 @@ class DiscoverySurfaceDetector(BaseVulnDetector):
                     if not hits:
                         continue
 
+                    # 只报「公开文件里列出了内部路径」这一事实，级别固定为 info。
+                    # robots.txt 里写 Disallow: /admin/ 是常见做法，本身不等于
+                    # 管理后台可被未授权访问；那个结论要由实际请求受保护路径的
+                    # 访问控制类检测器给出，不能靠这里的关键词命中替代。
                     severity = base_severity
-                    if len(hits) >= 3 or "backup" in hits or "config" in hits:
-                        severity = "high"
 
                     findings.append(
                         Finding(
                             title=title,
                             type="discovery_exposure",
                             severity=severity,
-                            description=f"公开的 {rel_path} 暴露了敏感发现信息，攻击者可从中直接枚举管理入口、调试面或备份路径。",
+                            description=(
+                                f"公开的 {rel_path} 列出了管理、备份或调试相关路径。"
+                                "这本身属于信息暴露，不等于这些路径可被未授权访问；"
+                                "是否真的能访问需由访问控制检测验证。"
+                            ),
                             url=target_url,
                             location=VulnLocation(
                                 url=target_url,
@@ -2968,6 +3051,67 @@ class CORSSecurityDetector(BaseVulnDetector):
     async def detect(self, context: ScanContext) -> list[Finding]:
         """检测不安全的 CORS 配置。"""
         findings: list[Finding] = []
+
+        # 反射型 CORS 必须带 Origin 实际请求才能发现。只检查「不带 Origin」的静态
+        # 响应头，会把「动态回显调用方 Origin」这种最危险的配置完全漏掉——那类站点
+        # 在普通 GET 下压根不返回 ACAO，只有请求方带了 Origin 才回显。
+        probe_origin = "https://vs-cors-probe.invalid"
+        live_acao = ""
+        live_acac = ""
+        try:
+            async with httpx.AsyncClient(follow_redirects=True) as client:
+                probe = await client.get(
+                    context.url, headers={"Origin": probe_origin}, timeout=8.0
+                )
+            live_acao = probe.headers.get("access-control-allow-origin") or ""
+            live_acac = probe.headers.get("access-control-allow-credentials") or ""
+        except Exception:
+            pass
+
+        if live_acao and live_acao != "*" and probe_origin in live_acao:
+            with_creds = (live_acac or "").lower() == "true"
+            return [
+                Finding(
+                    title=(
+                        "CORS 动态反射任意 Origin 且允许携带凭证"
+                        if with_creds
+                        else "CORS 动态反射任意 Origin"
+                    ),
+                    type="cors_misconfig",
+                    severity="high" if with_creds else "medium",
+                    description=(
+                        f"服务端把请求里的 Origin（{probe_origin}）原样写回了 "
+                        "Access-Control-Allow-Origin"
+                        + (
+                            "，同时允许携带凭证，任意站点都能以受害者身份读取响应。"
+                            if with_creds
+                            else "，任何站点都能跨域读取该接口的响应。"
+                        )
+                    ),
+                    url=context.url,
+                    location=VulnLocation(
+                        url=context.url,
+                        parameter="Access-Control-Allow-Origin",
+                        parameter_type="header",
+                        snippet=f"Access-Control-Allow-Origin: {live_acao}",
+                    ),
+                    evidence=Evidence(
+                        extra={
+                            "acao": live_acao,
+                            "acac": live_acac,
+                            "probe_origin": probe_origin,
+                        }
+                    ),
+                    fix_suggestion=(
+                        "禁止直接把请求 Origin 写回 ACAO；用固定白名单校验 Origin，"
+                        "不需要跨域的接口直接去掉 CORS 头。"
+                    ),
+                    confidence="high",
+                    owasp_category="A05 安全配置错误",
+                    cwe_id="CWE-942",
+                )
+            ]
+
         headers = context.headers
         acao = headers.get("access-control-allow-origin") or headers.get(
             "Access-Control-Allow-Origin", ""
@@ -3110,9 +3254,10 @@ class DirectoryListingDetector(BaseVulnDetector):
     supported_depths = ["quick", "standard", "deep"]
 
     async def detect(self, context: ScanContext) -> list[Finding]:
-        body = (context.body or "").lower()
-        headers = context.headers
-        content_type = " ".join(f"{k}: {v}" for k, v in headers.items()).lower()
+        # 读页面正文（context.html 由 run_all 统一补齐）。
+        # 旧实现读 context.body，而该字段对 GET 请求恒为空，导致这个检测器从不上报。
+        body = (context.html or context.body or "").lower()
+        content_type = (context.headers.get("content-type") or "").lower()
         if not body:
             return []
         indicators = (
@@ -3123,7 +3268,7 @@ class DirectoryListingDetector(BaseVulnDetector):
         )
         if not any(indicator in body for indicator in indicators):
             return []
-        if "text/html" not in content_type and "application/xhtml+xml" not in content_type:
+        if content_type and "text/html" not in content_type and "application/xhtml+xml" not in content_type:
             return []
 
         return [
@@ -3139,7 +3284,10 @@ class DirectoryListingDetector(BaseVulnDetector):
                     parameter_type="path",
                     snippet="Directory listing",
                 ),
-                evidence=Evidence(extra={"content_type": headers.get("content-type", "")}),
+                evidence=Evidence(
+                    extra={"content_type": content_type},
+                    response_raw=(context.html or "")[:2000],
+                ),
                 fix_suggestion="关闭目录浏览，确保站点目录返回索引页或 403/404。",
                 confidence="high",
                 owasp_category="A05 安全配置错误",
@@ -3156,35 +3304,59 @@ class TraceMethodDetector(BaseVulnDetector):
     supported_depths = ["quick", "standard", "deep"]
 
     async def detect(self, context: ScanContext) -> list[Finding]:
-        allow_header = " ".join(
-            f"{k}: {v}" for k, v in context.headers.items()
-        ).lower()
-        if "trace" not in allow_header and "options" not in allow_header:
+        # 只看 Allow 头不可靠：多数服务器根本不返回 Allow，只在 OPTIONS 里给，
+        # 所以「Allow 里没有 trace」既不能证明有也不能证明没有。
+        # TRACE 是否真正可用必须实际发一次请求，并确认响应把请求行回显了出来
+        # （回显是 XST 成立的前提，仅返回 200 不算）。
+        try:
+            async with httpx.AsyncClient(
+                follow_redirects=False,
+                headers=context.headers or None,
+            ) as client:
+                resp = await client.request("TRACE", context.url, timeout=8.0)
+        except Exception:
             return []
 
-        findings: list[Finding] = []
-        if "trace" in allow_header:
-            findings.append(
-                Finding(
-                    title="HTTP TRACE 方法可用",
-                    type="trace_method",
-                    severity="low",
-                    description="服务器暴露了 TRACE 方法，可能放大 XST 或调试类风险。",
+        if resp.status_code != 200:
+            return []
+
+        text = resp.text or ""
+        content_type = (resp.headers.get("content-type") or "").lower()
+        echoes_request = (
+            "message/http" in content_type
+            or text.lstrip().upper().startswith("TRACE ")
+            or "trace / http/" in text.lower()
+        )
+        if not echoes_request:
+            # 返回 200 但没有回显请求行，说明承载 TRACE 的是普通页面而不是方法本身
+            return []
+
+        return [
+            Finding(
+                title="HTTP TRACE 方法可用",
+                type="trace_method",
+                severity="low",
+                description=(
+                    "服务器执行了 TRACE 请求并把请求内容回显在响应里，"
+                    "可与 XSS 组合放大为 Cross-Site Tracing。"
+                ),
+                url=context.url,
+                location=VulnLocation(
                     url=context.url,
-                    location=VulnLocation(
-                        url=context.url,
-                        parameter="Allow",
-                        parameter_type="header",
-                        snippet="Allow: TRACE",
-                    ),
-                    evidence=Evidence(extra={"allow": allow_header}),
-                    fix_suggestion="关闭 TRACE 方法，仅保留业务必需的 HTTP 方法。",
-                    confidence="medium",
-                    owasp_category="A05 安全配置错误",
-                    cwe_id="CWE-749",
-                )
+                    parameter="TRACE",
+                    parameter_type="method",
+                    snippet="TRACE 请求被原样回显",
+                ),
+                evidence=Evidence(
+                    extra={"status_code": resp.status_code, "content_type": content_type},
+                    response_raw=text[:1000],
+                ),
+                fix_suggestion="关闭 TRACE 方法，仅保留业务必需的 HTTP 方法。",
+                confidence="high",
+                owasp_category="A05 安全配置错误",
+                cwe_id="CWE-749",
             )
-        return findings
+        ]
 
 
 def register_builtin_detectors() -> None:
@@ -3200,18 +3372,25 @@ def register_builtin_detectors() -> None:
         CSRFDetector,
         DeserializationDetector,
         FileUploadDetector,
+        GraphQLSecurityDetector,
+        HostHeaderInjectionDetector,
         IDORDetector,
         InfoLeakDetector,
+        JWTSecurityDetector,
         LogicBypassDetector,
+        NoSQLInjectionDetector,
         OpenRedirectDetector,
         OutdatedComponentDetector,
         PathTraversalDetector,
+        PrototypePollutionDetector,
         ReflectedXSSDetector,
+        RequestSmugglingDetector,
         SensitiveConfigExposureDetector,
         SensitivePathDetectorPlugin,
         SQLiDetector,
         SSTIDetector,
         SSRFDetector,
+        WebSocketSecurityDetector,
         XXEDetector,
     )
 
@@ -3260,3 +3439,46 @@ def register_builtin_detectors() -> None:
     DetectorRegistry.register(CommandInjectionDetector())
     DetectorRegistry.register(PathTraversalDetector())
     DetectorRegistry.register(DeserializationDetector())
+    # v116 新增：认证令牌与现代 Web 形态
+    DetectorRegistry.register(JWTSecurityDetector())
+    DetectorRegistry.register(GraphQLSecurityDetector())
+    DetectorRegistry.register(HostHeaderInjectionDetector())
+    DetectorRegistry.register(NoSQLInjectionDetector())
+    # v121 新增：传输层与语言特性（WS 握手 / 帧边界歧义 / 原型链合并面）
+    DetectorRegistry.register(WebSocketSecurityDetector())
+    DetectorRegistry.register(RequestSmugglingDetector())
+    DetectorRegistry.register(PrototypePollutionDetector())
+    _load_custom_rules()
+
+
+def _load_custom_rules() -> int:
+    """加载 rules/ 目录下的 YAML 规则。
+
+    规则引擎此前只定义了 register_yaml_rules 却没有任何调用点，
+    等于 rules/ 目录（含 example_rules.yaml）完全没生效——这里把它接上。
+    支持用环境变量 RULES_DIR 指向自定义规则目录。
+    """
+    import os
+
+    from app.plugins import DetectorRegistry
+    from app.plugins.rule_engine import register_yaml_rules
+
+    if DetectorRegistry.get("yaml_custom_rules") is not None:
+        return 0
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    candidates = [
+        os.environ.get("RULES_DIR", "").strip(),
+        os.path.join(root, "rules"),
+    ]
+    for path in candidates:
+        if not path or not os.path.isdir(path):
+            continue
+        try:
+            loaded = register_yaml_rules(path)
+        except Exception as exc:  # 规则写错不该拖垮整个扫描
+            logger.warning("加载 YAML 规则失败 %s: %s", path, exc)
+            continue
+        if loaded:
+            logger.info("已从 %s 加载 %d 条 YAML 规则", path, loaded)
+            return loaded
+    return 0
