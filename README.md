@@ -5,7 +5,7 @@
 > 面向中小团队的安全体检与修复交付工具。真实证据、可复测结果、误报分层，报告可直接交付。
 
 ![CI](https://github.com/tomjoy248-crypto/vuln-sentinel/actions/workflows/ci.yml/badge.svg)
-![版本](https://img.shields.io/badge/版本-12.2.0-blue)
+![版本](https://img.shields.io/badge/版本-12.2.1-blue)
 ![许可证](https://img.shields.io/badge/许可证-MIT-green)
 ![平台](https://img.shields.io/badge/平台-Windows%20%7C%20macOS%20%7C%20Docker-lightgrey)
 [![下载](https://img.shields.io/badge/下载-最新版本-2ea44f)](https://github.com/tomjoy248-crypto/vuln-sentinel/releases/latest)
