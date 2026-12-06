@@ -44,3 +44,6 @@ src-tauri/gen/
 artifacts/
 
 runtime/
+
+# 误报率回归靶场输出（scripts/false_positive_audit.py 生成）
+.audit/

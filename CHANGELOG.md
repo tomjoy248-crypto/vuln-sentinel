@@ -1,6 +1,116 @@
 # 更新日志
 
-## [Unreleased]
+## [12.2.0] - 2026-12-06
+
+### 新增 - 误报率回归靶场
+- 新增 `scripts/false_positive_audit.py`：起三个本地站点跑全部检测器，量化误报。三个站点分别对应「配置齐全的现代站」「脏但安全」「故意做坏」：
+  - `hardened`：HSTS + 严格 CSP（nonce）+ XFO + nosniff + Referrer-Policy + Permissions-Policy + COOP/CORP，SRI 齐全，CORS 白名单，GraphQL 内省关闭，注入无回显，目录返 403，TRACE 返 405。
+  - `messy-safe`：真实世界里常见的那种「脏但安全」——整站回显请求体、业务数据里本来就有 `__proto__` 字样、登录失败返 200 而不是 401、无效 id 返 404、未登录跳登录页、相对路径 302、内省关闭、库版本是新版。**期望一条漏洞都不报**，这是误报的主要检验面。
+  - `known-bad`：故意做坏，用来证明前两站的「没报」不是因为检测器哑了。
+- 每个站点配多个入口（首页 / 带参搜索 / 重定向参数 / 带 id 的详情 / API / 静态目录 / GraphQL / 登录页）。只扫首页的话，参数型检测器（XSS / SQLi / 开放重定向 / SSRF / 越权）没有可注入入口，测出的「没报」无法区分「没洞」和「没测到」。
+- 结果自动分四类：误报、预期命中、环境限制（本地 HTTP 无 TLS）、加固提示（info 级不计入漏洞）。
+
+### 修复 - 响应头大小写导致的系统性误报
+- 新增 `app/plugins/__init__.py:HeaderMap`：大小写不敏感的响应头映射，写入保留原始大小写、查询一律按小写匹配，在 `ScanContext.__post_init__` 统一转换。
+- 根因：`scan_service.py` 构造扫描上下文时把响应头键统一转成小写，而 `header_security` 检测器与 `main.py` 多处历史探测函数按原始大小写取值（`headers.get("Strict-Transport-Security")`）。两者叠加后，**站点配了 HSTS / CSP / XFO / nosniff 也一律报「缺失」**——这是影响面最大的一类误报，实测四个安全头在任何站点上都会误报。改动用一个类型修掉全部同类问题，不必逐处去改调用方。
+- 新增 `tests/test_v121_header_map.py`（10 个用例）：大小写双向取值、缺失头仍缺失、重复写只留一条、上下文自动归一化、JSON 序列化保留原始大小写，以及「头齐全时不报缺失 / 头真缺时照报」的正反断言。
+
+### 修复 - SSRF：把「返回 200」当成漏洞证据
+- `detect_ssrf_enhanced` 原有逻辑：参数改成内网地址后只要响应 200 就报 `high 疑似 SSRF`。这无法成立——几乎任何站点都会忽略不认识的参数并照常返回 200，等于「所有忽略未知参数的站点都有 SSRF」。实测 `/search?q=`、`/product?id=`、`/api/list?page=` 三类入口全部命中。
+- 现在只保留能独立成立的证据：响应体中出现了只有内网目标才会返回的内容（云元数据 `instance-id` / `ami-id` / `local-ipv4`）。内网可达性型 SSRF 需要带外检测（DNS/HTTP 回连日志）才能确认，不在单机探测里猜测。
+
+### 修复 - SQLi 布尔盲注：把「参数校验」当成注入
+- 旧判据是「注入后响应长度变化超过 30%」就报 `high 疑似布尔盲注`。参数校验失败返 404、错误页、把输入回显到页面，任何一种都会让长度变化，判据没有特异性。
+- 改为三元组差分，三条同时成立才报：① `1=1` 与 `1=2` 的响应都正常返回（≥400 说明走的是校验分支）；② 两者在**抹掉 payload 回显之后**仍有实质差异（否则差异来自回显，与数据库无关）；③ `1=1` 能复现原始值的响应（结果集规模接近）。
+- 新增 `_probe_boolean_blind` / `_boolean_blind_confirmed` / `_strip_echo` / `_bodies_similar` 四个辅助函数，删掉旧的 `_response_differs_significantly`。
+
+### 修复 - 登录页认证缺陷：两个过时/猜测式判定
+- **移除 `autocomplete="off"` 判定**。这是过时建议：现代浏览器普遍忽略该属性，主流安全指南反过来要求标注 `username` / `current-password` 以便密码管理器填充。把它当缺陷会命中几乎所有正规站点。共三处（`main._probe_login_page_security`、`main._d13_auth_probe`、`builtin.LoginSurfaceDetector`）全部清理。
+- **防爆破从 `medium` 降为 `info`**。原判定是「登录页 HTML 里 grep 不到验证码字样 → 报防爆破不足」。验证码常在多次失败后才出现，限流通常在网关/WAF 层，两者都不在页面里。现在保留观察结果但明确说明「这只是页面层观察，不代表站点没有防护」，不再断言漏洞。
+- `AuthWeaknessDetector` 只返回 `auth_weakness` 类型：它与 `BruteforceProtectionDetector` 共用同一个探测函数，不过滤会让同一问题在报告里出现两次。
+
+### 修复 - 规则引擎与随包规则
+- `MatchConfig` 新增 `response_match_mode: any|all`（默认 `any` 保持兼容）。此前 `response_patterns` 只有 OR 语义，而规则作者按 AND 写。
+- `weak-password-policy` 改为 `all`。原规则只要页面出现 `type="password"` 就命中，等于「有登录框就报弱密码」。标题与描述同步改为「密码长度限制被显式关闭」。
+- `admin-endpoint-exposure` 的模式从 `/admin` 这类路径片段改为具体端点（`/actuator/env`、`/admin/users` 等）。首页放一个「后台管理」导航链接是正常设计，用片段匹配会把大量站点误判成管理端点暴露。
+- `js-sensitive-info` 正则加负向断言，排除 `YOUR_` / `EXAMPLE` / `PLACEHOLDER` / `CHANGEME` 等占位符——文档里写 `api_key: "YOUR_API_KEY_HERE"` 是极常见写法，不加排除会把占位符当成真实凭据。
+
+### 修复 - 纯关键词噪音
+- `logic_bypass` 改为 `info` 级提示。原实现按「路径或页面里出现 admin / role / vip / limit 等词」直接报 `medium`，命中词越多级别越高（两个词就 `high`）——等于「首页写了『管理员登录』就是逻辑绕过」。业务逻辑漏洞必须结合业务规则人工验证，自动扫描没有可靠判据。
+- `discovery_surface` 降为 `info`。robots.txt 里写 `Disallow: /admin/` 是常见做法，本身不等于管理后台可被未授权访问；那个结论要由实际请求受保护路径的访问控制检测器给出。
+
+### 修复 - 两个「注册了却永远不报」的检测器
+- `InfoLeakDetector` 一直在检测器列表里、`supported_depths` 覆盖 quick/standard/deep，但底层是 `detect_info_leak_src = _empty`——界面上看得到这个检测器，它永远返回空列表。现补齐实现，判据刻意收窄以免误伤普通站点：
+  - HTML 注释必须命中「内网 IP / 明文口令或密钥 / 数据库连接串 / 内部接口路径 / 内部域名 / 上线前待删调试标记」之一才报（`medium`）；条件注释、版权声明、构建版本信息一律跳过。
+  - 调试特征只认真正的堆栈与调试器输出（Python `Traceback`、Werkzeug Debugger、Laravel Whoops、PHP `Fatal error:`、ASP.NET 错误页、Java 异常栈、`DEBUG = True`），报 `high`。
+  - 同一类标记只报一条，避免一条注释刷出多条 finding。
+- `detect_sensitive_paths_src` 同样曾是空桩。插件侧本来有独立实现，但 `/api/finding/verify-reproduce` 把这个名字映射到 `src_scanner`，于是**真实存在的敏感配置文件在「复现验证」时会被判成不可复现**，等于把真漏洞当成误报。现补齐实现，并把探测清单（`SENSITIVE_PATHS`）、配置后缀、内容标记抽成模块级常量，插件改为引用同一份，不再两处维护。
+- 新增 `_looks_like_fallback_page` 挡住这类检测器最大的误报来源：前端路由站点对 `/.env`、`/wp-config.php` 同样返回 200 + 首页 HTML，而首页里本来就有 `type="password"` 输入框——只要看到 200 且正文含 `password` 就报「敏感配置暴露」，命中率接近 100% 但全是假的。配置文件不可能是 HTML 文档，据此直接排除。插件与 `src_scanner` 共用这道判断。
+- `detect_csrf_src` 一并从空桩改为委托 `main.detect_csrf_forms`，消除同文件里最后一处「名字在、功能空」的函数。
+- 靶场同步加三个检验面：`known-bad` 首页注释里留内网 IP 与待删口令提示、`/debug` 直接吐 Python 堆栈、`/.env` 明文下发配置文件；`messy-safe` 改为**未知路径也 200 吐 app shell**（模拟真实 SPA），用来反向证明兜底页不会被误报。预期命中从 20 个检测器增至 22 个。
+- 新增 `tests/test_v122_info_leak_and_sensitive_paths.py`（15 个用例）：四类良性注释不报、内网 IP / 明文口令 / 堆栈分别报出且级别正确、同类标记去重、正文缺失时回抓页面、`/.env` 明文为 `high`、SPA 兜底页不报、兜底页判定规则。
+
+### 修复 - 「路径返回 200 就算文件存在」的一整类误报（33 条）
+- 把靶场的 `messy-safe` 改成真实形态的**前端路由站点**（未知路径也 200 返回 app shell）之后，一次回归就刷出 **33 条 high**：`backup_exposure` 13 条、`sensitive_config_exposure` 16 条、`sensitive_endpoint` 2 条，全部指向同一个首页 HTML。三个检测器的共同缺陷是：只要路径返回 200、正文里出现某个特征词，就断定文件/端点存在。
+- 新增 `app/plugins/probe_guard.py` 提供通用判据：
+  - `catch_all_fingerprint()`：每个 origin 先请求一个几乎不可能存在的随机路径（`/.vs-missing-<随机>`），把状态码 + 正文 SHA256 + 长度 + 前 512 字记成「兜底指纹」，每站点只探一次。
+  - `is_catch_all()`：候选响应与兜底指纹完全一致（或长度接近且前缀相同，兼容模板里嵌 nonce）时判定为兜底页 —— 路径并不存在。
+  - 探测本身失败时**不抑制结论**，宁可多报也不把真漏洞判没。
+  - `looks_like_html_document()`：备份包（.zip/.7z/.gz）、SQL 导出、YAML 配置都不可能是 HTML 文档，返回 HTML 只说明服务器在兜底或重定向到错误页。
+- 三个检测器接入守卫：`BackupExposureDetector`、`SensitiveEndpointDetector`、`SensitiveConfigExposureDetector`。
+- `SensitiveEndpointDetector` 另修一处标尺问题：候选端点的特征词里混着 `login` / `dashboard` / `version` / `title` / `id` 这类几乎任何页面都有的词，而 `min_markers` 常常是 1，于是「页面有登录框」= 「Grafana 面板暴露」。现对 HTML 响应剔除这批泛化词（JSON 响应保留——接口里出现 `login` / `email` 这类键名是有意义的）。
+- 回归结果：`messy-safe` 误报 33 → 0，`hardened` 保持 0，`known-bad` 预期命中 22/22 且新增的 `.env`、`/debug`、首页注释三处真实问题全部报出。
+- 新增 `tests/test_v122_probe_guard.py`（6 个用例）：兜底站点被识别、正常 404 站点不误杀、探测失败不抑制结论、指纹按 origin 缓存只探一次、HTML 文档判定。
+
+## [12.1.0] - 2026-12-06
+
+### 新增 - 传输层与语言特性检测（3 个检测器）
+- 新增 `websocket_security` 检测器：用原始 socket 发起真实 WebSocket 握手，`Origin` 换成伪造域（`https://vs-sentinel-probe.invalid`）。只有服务端返回 `101 Switching Protocols` 才判定"未校验 Origin"（可跨站劫持 CSWSH）；403/404 一律不报。同时扫描 HTTPS 页面里的 `ws://` 明文地址，报混合内容风险。握手结论按 origin 缓存，深扫时同一站点不会重复探测。
+- 新增 `request_smuggling` 检测器：发送同时带 `Content-Length` 与 `Transfer-Encoding: chunked` 的请求，只有服务端**没有**按 RFC 7230 拒绝时才报告帧边界歧义（CL.TE / TE.CL 走私的前置条件）。连不上、直接断连、明确 400 都不产生 finding。故意只报"未拒绝"这一确定性事实，不猜测可否实际利用。
+- 新增 `prototype_pollution` 检测器：用同一标记值做三组差分——随机未知顶层键（对照组）、`__proto__` 嵌套键、`constructor.prototype` 嵌套键。只有"对照组不回显、原型链键回显"才判定存在对象合并面；"提交什么都回显"的普通接口不报，避免误报。
+- 内置检测器从 50 个增至 53 个。`websocket_security` / `prototype_pollution` 在 standard 与 deep 深度均启用，`request_smuggling` 仅在 deep 启用（需原始 socket，较激进）。
+
+### 修复 - main.py 的重复定义与不可达代码（940 行）
+- `detect_auth_weaknesses` 与 `detect_unauthorized_access` 各有两份模块级定义，后者静默覆盖前者。其中被覆盖的那份 `detect_unauthorized_access` 在 `return findings` 之后还粘了 750 行另一个函数（`cross_validate_findings`）的尾部代码——包含重复定义的 `_d14_sri_probe`、`_with_sem` 等，引用了 `is_https`、`host`、`result` 等在该作用域并不存在的名字。
+- 这些代码永远不执行，所以测试从没失败过，但静态检查会报 96 条未定义名，掩盖了真正的缺陷。本次删除 940 行重复与不可达代码，`main.py` 从 21023 行降到 20085 行。
+- 删除前用 AST 确认：被删的尾部与 `cross_validate_findings` 中的实现逐块对应（D14 SRI 探测、gather 汇总、置信度计算全部在真实函数里已存在），删除不改变任何执行路径。
+- 新增 `tests/test_main_integrity.py`：用 AST 守卫"模块级同名定义唯一"与"return/raise 之后无语句"，这类粘贴事故以后会在 CI 直接失败。
+
+### 修复 - 三处未定义名导致的静默失败
+- `api_confirm_scan_authorization`、`api_database_backup`、`api_database_restore` 调用了 `save_audit_log` 但漏了局部导入（该函数在文件其余 10 余处都是函数内导入 `app.audit.save_audit_log`）。结果是这三个操作永远不写审计日志，直接抛 `NameError` 变成 500。
+- `main.send_email` 引用了 `SMTP_ENABLED` / `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` / `SMTP_FROM` 六个模块级常量，但这些常量根本不存在。发信时会抛 `NameError`，又被 `except Exception` 吞成一条 warning，表现就是"邮件静默发不出去"。现改为调用时读取环境变量，判定条件与 `app/services/email_service.py::is_smtp_configured` 对齐（host/user/password 三项齐备才启用），避免导入期快照导致改完配置不生效。
+- 新增 `tests/test_main_integrity.py` 覆盖：未配置 SMTP 返回 False、只配 HOST 不发信、配置齐备时走完整 STARTTLS + 登录流程（用 `smtplib.SMTP` 替身验证参数）、授权确认端点确实写入审计日志。
+
+### 修复 - 审计日志查询永远返回空
+- `app/audit.py::get_audit_logs` 的 SQL 里 `id` 与 `created_at` 没有表别名，而 `audit_logs` 与 `users` 两个表都有这两列，SQLite 直接报 `ambiguous column name: id`。异常被 `except` 吞掉后返回空列表，表现为管理端审计日志页永远是空的。
+- 现给所有列补 `a.` / `u.` 别名（含 WHERE 条件里的 `created_at`）。这个缺陷是被上一条新增的审计日志测试顺带抓出来的。
+
+### 修复 - 版本标识三处不一致
+- 新增 `app/core/version.py` 作为后端版本唯一来源（`VERSION` / `BUILD_TIME`）。此前 `main.Settings` 已 bump 到 `12.1.0`，而 `app/core/config.AppSettings` 仍停在 `12.0.2`，同一个进程中 `/api/version`、`/api/health`、报告页脚、SARIF `driver.version` 会给出互相矛盾的版本号。
+- `main.Settings` 不再覆写 `app_version` / `build_time`，改为继承配置基类；`app/reporting`、`app/benchmark`、`app/sarif.py`、`app/reporting/generator.py` 全部改为引用 `VERSION`，清除硬编码字面量。
+- 前端静态入口 `frontend/index.html`、`static/index.html` 的 `application-version` 与 `<title>` 同步到 `12.1.0`（此前停留在 `12.0.2`，与 `frontend/package.json`、`tauri.conf.json` 不一致）。
+- 新增 `tests/test_version_consistency.py`（11 个用例）：校验 `VERSION` 为合法 semver、`AppSettings` 与 `main.Settings` 一致、`frontend/package.json`、两份 `index.html`、`tauri.conf.json`、`Cargo.toml` 全部对齐，并禁止后端模块再出现硬编码版本字面量。此后漏改任何一处都会直接失败。
+
+### 修复 - 支付宝回调测试用例本身写错
+- `tests/test_routers.py::test_alipay_webhook_mock_fulfills_order` 用 `provider="mock"` 建单，再向支付宝回调端点发通知。回调会校验「通知渠道必须与订单渠道一致」，因此返回 400 是正确行为——错的是用例，不是代码。现改为用 `provider="alipay"` 建单（未开启 mock 时订单停留在 `pending`），再开启 `ALIPAY_MOCK` 投递通知。
+- 顺带补上原本缺失的两条断言：到账积分精确等于套餐额度、网关重投同一笔通知不重复加积分。
+
+### 新增 - 检测能力（认证令牌与现代 Web 形态）
+- 新增 `jwt_security` 检测器：解析实际令牌并做确定性验证——用内置字典对 HS256 签名重算 HMAC 判断弱密钥（命中即结论，不靠猜测）；把 `alg` 改为 `none` 后重放，只有在「无令牌被拒」前提下才判定签名未校验，避免公开页面误报；同时检查缺失 `exp`、`jku/x5u` 指向外域、载荷含敏感字段、`kid` 未做白名单等配置缺陷。
+- 新增 `graphql_security` 检测器：确认端点真实性后验证内省（Introspection）是否对外开启、错误响应是否泄露字段建议（`Did you mean`）、是否允许数组批量查询绕过速率限制。此前 GraphQL 只出现在攻击面路由发现里，没有任何安全验证。
+- 新增 `host_header_injection` 检测器：以唯一随机主机名注入 `Host` 与 `X-Forwarded-Host`，仅在响应 `Location`/绝对 URL 中回显该随机串时报告，用于发现缓存投毒与密码重置链接投毒风险。
+- 新增 `nosql_injection` 检测器：补齐 SQLi 之外的 MongoDB 操作符注入（`$ne`/`$gt`/`$regex`），判定要求基线请求被拒且注入后出现状态码跃迁与业务内容返回。
+- 内置检测器从 45 个增至 49 个，覆盖 12 类 OWASP 常见漏洞形态。
+
+### 修复 - 自定义规则库实际未生效
+- `register_yaml_rules` 此前只有定义没有调用点，`rules/` 目录（含 `example_rules.yaml`）从未被加载。现由 `register_builtin_detectors` 统一装载，并支持 `RULES_DIR` 环境变量指定外部规则目录。
+- 修复 `rules/example_rules.yaml` 中单引号内的 `\'` 非法转义（第 83 行），该错误导致整个规则文件解析失败。
+- 修复 `YAMLRuleDetector._build_finding` 把 `dict` 直接塞进 `Finding.evidence` 的问题：构造阶段不报错，但报告阶段 `to_dict()` 访问 `evidence.request_raw` 时抛 `AttributeError`，命中的自定义规则会整条丢失。现统一包装为 `Evidence` 对象。
+
+### 清理 - 移除重复检测器实现
+- `app/plugins/detectors/business.py` 中的 `FileUploadDetector`、`LogicBypassDetector` 与 `src_adapter.py` 同名类重复，且因为 `__init__.py` 只导出 `src_adapter` 版而从未被注册过——同名两份实现后续极易改错文件。本次删除这 103 行重复代码，`business.py` 只保留实际在用的 5 个业务型检测器。
+- 删除前把旧版独有的两个信息点并入 `src_adapter` 版：证据里补 `path` 字段、增加 `upload_restriction_hint` 信号（页面出现 `accept="image/…"` 等类型限制时）。判定规则与严重度不变，不因清理而降低能力。
+- 唯一依赖旧实现的是 `tests/test_extended_injection_accuracy_baseline.py`，已改为导入真正注册中的版本。
 
 ### 新增 - AI 安全工作台
 - 新增「AI 工作台」页面：多会话聊天界面（左侧会话列表 + 右侧流式对话），支持新建、切换、重命名、删除会话。

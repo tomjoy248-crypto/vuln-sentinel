@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Vuln Sentinel",
-  "version": "12.1.0",
+  "version": "12.2.0",
   "identifier": "com.tomjoy248.vulnsentinel",
   "build": {
     "beforeDevCommand": "npm --prefix ../frontend run dev",
@@ -18,7 +18,9 @@
         "fullscreen": false
       }
     ],
-    "security": { "csp": null }
+    "security": {
+      "csp": null
+    }
   },
   "bundle": {
     "active": true,
@@ -29,11 +31,16 @@
       "icons/128x128@2x.png",
       "icons/icon.ico"
     ],
-    "resources": ["../runtime/backend-dist/vuln-sentinel-backend.exe"],
+    "resources": [
+      "../runtime/backend-dist/vuln-sentinel-backend.exe"
+    ],
     "windows": {
       "nsis": {
         "installMode": "currentUser",
-        "languages": ["SimpChinese", "English"],
+        "languages": [
+          "SimpChinese",
+          "English"
+        ],
         "displayLanguageSelector": true,
         "installerHooks": "windows/hooks.nsh"
       }
@@ -41,6 +48,3 @@
     "useLocalToolsDir": true
   }
 }
-
-
-
