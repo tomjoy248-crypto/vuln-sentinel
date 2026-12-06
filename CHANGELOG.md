@@ -62,6 +62,16 @@
 - 回归结果：`messy-safe` 误报 33 → 0，`hardened` 保持 0，`known-bad` 预期命中 22/22 且新增的 `.env`、`/debug`、首页注释三处真实问题全部报出。
 - 新增 `tests/test_v122_probe_guard.py`（6 个用例）：兜底站点被识别、正常 404 站点不误杀、探测失败不抑制结论、指纹按 origin 缓存只探一次、HTML 文档判定。
 
+### 修复 - 前端依赖的 5 个安全告警
+- CI 的 `Frontend Build & Audit` 里有一步 `npm audit --audit-level=moderate`，是硬门禁。本轮之前它一直红着（v12.1.0 起每次 push 都没法全绿），报 5 个漏洞、其中 3 个 high：
+  - `vite <=6.4.3`（high）：`launch-editor` 的 `escapeCmdArgs()` 漏转义 `%`，Windows 上部分编辑器可被拼接成任意命令；`fs.existsSync()` 的存在性检查可绕过；dev server 在项目路径与系统路径重合时可越出 `server.fs.allow`；自定义中间件可被跨源执行脚本。
+  - `ws 8.0.0 - 8.22.2`（high）：自动 pong 响应没有上限，构造的 ping 洪泛可耗尽内存。
+  - `source-map-js 1.0.0 - 1.2.1`（high）：索引式 sourcemap 的段偏移可触发事件循环拒绝服务。
+  - `vitest 5.0.0-beta.1 - 5.0.2`（moderate，经 `@vitest/mocker`）：未鉴权的手动 mock 注册可注入代码；Windows 下反斜杠路径穿越可绕过重定向白名单。
+- 全部在原有 semver 范围内解决，`package.json` 未改动，只更新 `package-lock.json`：`vite 6.4.3 → 6.4.6`、`ws 8.22.2 → 8.23.1`、`source-map-js 1.2.1 → 1.3.0`、`vitest 5.0.x → 5.1.2`。这些都是构建期/测试期依赖，不在运行时链路上，但作为安全产品没有理由留着。
+- 验证：`npm audit` 报 0 漏洞；`npm ci` 可复现（与 CI 同一路径）；`npm run build` 通过；`npm test` 99 passed。CI 五个 job 全绿。
+- 附带一个环境坑：本地 `npm audit` 会因为默认源是 `registry.npmmirror.com` 而报 `NOT_IMPLEMENTED`（该镜像未实现 audit 接口），需显式加 `--registry=https://registry.npmjs.org`。
+
 ## [12.1.0] - 2026-12-06
 
 ### 新增 - 传输层与语言特性检测（3 个检测器）
