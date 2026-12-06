@@ -203,6 +203,10 @@ function buildManagementHighlights(findings, summary) {
  * 渲染 SRC 级扫描结果
  */
 export function renderSRCResult(data) {
+  data = data || {};
+  // 归一化 scan_id：后端 get_scan_by_id 返回对象主键为 id（无 scan_id 字段），
+  // 而扫描接口返回带 scan_id；统一兼容避免 _currentScanId 为空导致按钮不渲染/点击无响应。
+  if (!data.scan_id && data.id) data.scan_id = data.id;
   _currentFindings = sortFindings(data.findings || []);
   _selectedIndex = 0;
   _currentFixTab = 'generic';

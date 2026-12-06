@@ -1,4 +1,4 @@
-// Keep the generated/static service worker cache aligned with the frontend source.
+// Bump whenever the shipped frontend changes so stale clients receive the current bundle.
 const CACHE_NAME = 'vuln-sentinel-v11-s-v11-0-30';
 const PRECACHE_ASSETS = [
   '/',

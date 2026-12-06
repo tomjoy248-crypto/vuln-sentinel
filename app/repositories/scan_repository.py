@@ -24,6 +24,10 @@ def _deserialize_scan(row: dict[str, Any]) -> dict[str, Any]:
             d["summary"] = {}
         elif json_col == "details_json":
             d["details"] = {}
+    # 统一暴露 scan_id 字段：scans 表主键为 id，前端部分渲染链路只读 scan_id，
+    # 补齐后避免 _currentScanId 为空导致操作按钮不渲染 / 点击无响应。
+    if "scan_id" not in d and d.get("id") is not None:
+        d["scan_id"] = d["id"]
     return d
 
 
