@@ -1,0 +1,336 @@
+"""真实授权目标回归。
+
+靶场（``false_positive_audit.py``）只能证明「不误报已知的坑」，证不了真实站点上的
+误报率——真实站点有 WAF、有 CDN 兜底页、有灰度、有前端路由，这些都不在靶场里。
+
+这个脚本走的是**产品自己的检测链路**：插件注册表 + 页面发现 + main.py 的遗留探测
+函数，而不是另写一套。跑完把结果按检测器分组打印，同时落下原始响应头，方便人工
+判断每一条到底是真命中、误报，还是环境限制。
+
+用法：
+    python scripts/real_target_audit.py https://example.com --out .audit/real.json
+    python scripts/real_target_audit.py https://a.com https://b.com --passive
+    python scripts/real_target_audit.py https://a.com --max-endpoints 6 --verbose
+
+注意：``--passive`` 只跑插件检测器（不发注入类 payload），适合先摸一遍；
+不加则额外跑页面发现 + SQLi/XSS/SSRF/开放重定向/目录穿越/SSTI 等主动探测。
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+import httpx  # noqa: E402
+
+from app.plugins import DetectorRegistry, ScanContext  # noqa: E402
+from app.plugins.builtin import register_builtin_detectors  # noqa: E402
+
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+
+SEVERITY_ORDER = ("critical", "high", "medium", "low", "info")
+
+
+def _sev_rank(sev: str) -> int:
+    try:
+        return SEVERITY_ORDER.index((sev or "info").lower())
+    except ValueError:
+        return len(SEVERITY_ORDER)
+
+
+# --------------------------------------------------------------------------- #
+# 归一化：插件返回 Finding 对象，main.py 遗留函数返回 dict，统一成一种记录
+# --------------------------------------------------------------------------- #
+
+
+def _clip(text: Any, limit: int = 160) -> str:
+    s = str(text or "").replace("\n", " ").strip()
+    return s[:limit] + ("…" if len(s) > limit else "")
+
+
+def _norm_plugin(f: Any) -> dict[str, Any]:
+    ev = getattr(f, "evidence", None)
+    ev_text = ""
+    if ev is not None:
+        for attr in ("notes", "matched_signature", "request_raw", "response_raw"):
+            val = getattr(ev, attr, None)
+            if val:
+                ev_text = _clip(val)
+                break
+    return {
+        "source": "plugin",
+        "type": getattr(f, "type", "") or "",
+        "title": getattr(f, "title", "") or "",
+        "severity": (getattr(f, "severity", "info") or "info").lower(),
+        "confidence": str(getattr(f, "confidence", "") or ""),
+        "url": getattr(f, "url", "") or "",
+        "param": getattr(f, "parameter", "") or "",
+        "evidence": ev_text or _clip(getattr(f, "description", "")),
+        "cwe": str(getattr(f, "cwe_id", "") or ""),
+    }
+
+
+def _norm_legacy(d: dict[str, Any]) -> dict[str, Any]:
+    ev = d.get("evidence")
+    if isinstance(ev, dict):
+        ev_text = _clip(ev.get("notes") or ev.get("matched_signature") or "")
+    else:
+        ev_text = _clip(ev)
+    return {
+        "source": "legacy",
+        "type": str(d.get("type", "") or ""),
+        "title": _clip(d.get("title") or d.get("name") or "", 120),
+        "severity": str(d.get("severity", "info") or "info").lower(),
+        "confidence": str(d.get("confidence_level") or d.get("confidence") or ""),
+        "url": str(d.get("url") or d.get("target") or ""),
+        "param": str(d.get("param") or d.get("parameter") or ""),
+        "evidence": ev_text or _clip(d.get("description")),
+        "cwe": str(d.get("cwe") or d.get("cwe_id") or ""),
+    }
+
+
+def _dedupe(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """同一 (type, url, param) 只留最严重的一条。"""
+    best: dict[tuple[str, str, str], dict[str, Any]] = {}
+    for r in records:
+        key = (r["type"], r["url"], r["param"])
+        cur = best.get(key)
+        if cur is None or _sev_rank(r["severity"]) < _sev_rank(cur["severity"]):
+            best[key] = r
+    return sorted(
+        best.values(),
+        key=lambda r: (_sev_rank(r["severity"]), r["type"], r["url"]),
+    )
+
+
+# --------------------------------------------------------------------------- #
+# 单目标扫描
+# --------------------------------------------------------------------------- #
+
+
+async def _fetch(client: httpx.AsyncClient, url: str) -> dict[str, Any]:
+    t0 = time.time()
+    resp = await client.get(url)
+    try:
+        body = resp.text or ""
+    except Exception:
+        body = ""
+    return {
+        "status": resp.status_code,
+        "final_url": str(resp.url),
+        "headers": {k: v for k, v in resp.headers.items()},
+        "body_len": len(body),
+        "body": body,
+        "elapsed_ms": int((time.time() - t0) * 1000),
+    }
+
+
+async def _run_legacy_active(
+    base_url: str, endpoints: list[Any], verbose: bool
+) -> list[dict[str, Any]]:
+    """main.py 里的主动探测函数。需要参数入口，没有参数就没法测。"""
+    try:
+        import main  # noqa: PLC0415  —— 导入很重，放到必要时
+    except Exception as exc:  # pragma: no cover
+        print(f"  ! 无法导入 main.py，主动探测跳过：{exc}")
+        return []
+
+    findings: list[dict[str, Any]] = []
+    param_targets = [e for e in endpoints if e.parameter_names][:3]
+    if not param_targets:
+        print("  · 未发现带参数的入口，跳过参数型主动探测")
+    for ep in param_targets:
+        params = list(ep.parameter_names)[:4]
+        if verbose:
+            print(f"  · 主动探测 {ep.url}  参数={params}")
+        for name, fn in (
+            ("sqli", getattr(main, "detect_sqli", None)),
+            ("xss", getattr(main, "detect_reflected_xss", None)),
+            ("ssrf", getattr(main, "detect_ssrf_enhanced", None)),
+            ("redirect", getattr(main, "detect_open_redirect", None)),
+            ("traversal", getattr(main, "detect_directory_traversal", None)),
+            ("ssti", getattr(main, "detect_ssti", None)),
+        ):
+            if fn is None:
+                continue
+            try:
+                out = await fn(ep.url, params)
+            except Exception as exc:
+                if verbose:
+                    print(f"    - {name} 异常：{type(exc).__name__}: {exc}")
+                continue
+            if out:
+                findings.extend(_norm_legacy(d) for d in out if isinstance(d, dict))
+            await asyncio.sleep(0.3)  # 别把目标打太急
+
+    # 站点级（不需要参数）
+    for name, fn in (
+        ("auth_weakness", getattr(main, "detect_auth_weaknesses", None)),
+        ("unauthorized_access", getattr(main, "detect_unauthorized_access", None)),
+        ("api_auth_missing", getattr(main, "detect_api_auth_missing", None)),
+        ("csrf_forms", getattr(main, "detect_csrf_forms", None)),
+    ):
+        if fn is None:
+            continue
+        try:
+            out = await fn(base_url)
+        except Exception as exc:
+            if verbose:
+                print(f"  - {name} 异常：{type(exc).__name__}: {exc}")
+            continue
+        if out:
+            findings.extend(_norm_legacy(d) for d in out if isinstance(d, dict))
+        await asyncio.sleep(0.3)
+
+    return findings
+
+
+async def scan_target(
+    url: str, *, passive: bool, max_endpoints: int, verbose: bool
+) -> dict[str, Any]:
+    register_builtin_detectors()
+    print(f"\n=== {url} ===")
+    records: list[dict[str, Any]] = []
+
+    async with httpx.AsyncClient(
+        follow_redirects=True,
+        timeout=25.0,
+        headers={"User-Agent": UA, "Accept": "*/*"},
+    ) as client:
+        try:
+            page = await _fetch(client, url)
+        except Exception as exc:
+            print(f"  取页面失败：{type(exc).__name__}: {exc}")
+            return {"url": url, "error": str(exc), "findings": []}
+
+        print(
+            f"  状态 {page['status']} → {page['final_url']}  "
+            f"{page['body_len']}B  {page['elapsed_ms']}ms  响应头 {len(page['headers'])} 个"
+        )
+
+        context = ScanContext(
+            url=page["final_url"],
+            headers=dict(page["headers"]),
+            body="",
+            html=page["body"],
+            is_https=page["final_url"].startswith("https://"),
+            depth="deep" if not passive else "standard",
+        )
+        plugin_results = await DetectorRegistry.run_all(context)
+        for findings_list in plugin_results.values():
+            records.extend(_norm_plugin(f) for f in findings_list)
+
+        endpoints: list[Any] = []
+        if not passive:
+            try:
+                from app.services.discovery_crawler import DiscoveryCrawler  # noqa: PLC0415
+
+                crawler = DiscoveryCrawler(
+                    max_pages=min(10, max_endpoints + 2),
+                    request_timeout=6.0,
+                    total_timeout=20.0,
+                    max_forms=6,
+                )
+                endpoints = await crawler.discover(page["final_url"], headers={"User-Agent": UA})
+                print(f"  发现入口 {len(endpoints)} 个（其中带参数 {sum(1 for e in endpoints if e.parameter_names)} 个）")
+            except Exception as exc:
+                print(f"  页面发现失败：{type(exc).__name__}: {exc}")
+
+            records.extend(await _run_legacy_active(page["final_url"], endpoints, verbose))
+
+    records = _dedupe(records)
+    return {
+        "url": url,
+        "final_url": page["final_url"],
+        "status": page["status"],
+        "headers": page["headers"],
+        "body_len": page["body_len"],
+        "endpoints": [getattr(e, "url", "") for e in endpoints][:30],
+        "findings": records,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# 输出
+# --------------------------------------------------------------------------- #
+
+
+def report(result: dict[str, Any], verbose: bool) -> None:
+    if result.get("error"):
+        print(f"  ✗ {result['url']}: {result['error']}")
+        return
+    findings = result["findings"]
+    by_sev: dict[str, int] = {}
+    for f in findings:
+        by_sev[f["severity"]] = by_sev.get(f["severity"], 0) + 1
+    summary = "  ".join(
+        f"{sev} {by_sev[sev]}" for sev in SEVERITY_ORDER if sev in by_sev
+    )
+    print(f"  共 {len(findings)} 条  {summary or '（无）'}")
+
+    # 按检测器分组
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for f in findings:
+        groups.setdefault(f["type"] or "(未命名)", []).append(f)
+    for dtype in sorted(groups, key=lambda t: (_sev_rank(groups[t][0]["severity"]), t)):
+        items = groups[dtype]
+        sev = max((i["severity"] for i in items), key=_sev_rank)
+        print(f"    {sev:<8} {dtype:<28} x{len(items)}")
+        if verbose:
+            for it in items[:4]:
+                loc = it["url"][:70] + (f" ?{it['param']}" if it["param"] else "")
+                print(f"             └ {it['title'][:60]}")
+                print(f"               {loc}")
+                if it["evidence"]:
+                    print(f"               {it['evidence'][:120]}")
+
+
+async def main_async(args: argparse.Namespace) -> int:
+    results = []
+    for url in args.urls:
+        results.append(
+            await scan_target(
+                url,
+                passive=args.passive,
+                max_endpoints=args.max_endpoints,
+                verbose=args.verbose,
+            )
+        )
+
+    print("\n" + "=" * 70)
+    print("汇总")
+    print("=" * 70)
+    for r in results:
+        report(r, args.verbose)
+
+    if args.out:
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(
+            json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        print(f"\n原始结果已写入 {out_path}")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="真实授权目标准确率回归")
+    parser.add_argument("urls", nargs="+", help="目标 URL（必须是你已获授权的资产）")
+    parser.add_argument("--passive", action="store_true", help="只跑插件检测器，不发主动 payload")
+    parser.add_argument("--max-endpoints", type=int, default=4, help="页面发现的最大页数")
+    parser.add_argument("--out", default="", help="结果 JSON 落盘路径")
+    parser.add_argument("--verbose", "-v", action="store_true", help="打印每条 finding 的证据摘要")
+    args = parser.parse_args()
+    return asyncio.run(main_async(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

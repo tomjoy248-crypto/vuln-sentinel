@@ -1,5 +1,25 @@
 # 更新日志
 
+## [12.2.1] - 2026-12-07
+
+### 新增 - 真实目标回归脚本
+- 新增 `scripts/real_target_audit.py`：走产品自己的检测链路（插件注册表 + 页面发现 + `main.py` 的遗留探测函数）扫真实授权目标，结果按检测器分组并落盘原始响应头，便于逐条 triage。
+- 与靶场的分工：靶场证明「不误报已知的坑」，这个脚本回答「真实站点上的误报率是多少」。真实站点有 WAF、有 CDN 兜底页、有前端路由、有把 401 塞进 200 的后端，这些靶场都造不出来。
+- `--passive` 只跑插件检测器（不发注入类 payload），用于先摸一遍；默认还会跑页面发现与 SQLi/XSS/SSRF/开放重定向/目录穿越/SSTI。
+
+### 修复 - 「被认证拦住」被判成「匿名可访问」（真实目标实测，误报率 90.9%）
+- 在受测的两处真实资产上（腾讯云 WAF 后的 Spring 风格后端）实测到 22 条 finding，其中 **20 条是误报**：
+  - `admin_api_exposure` ×3/站点（critical）：`GET /api/admin` 返回 **HTTP 200**，正文是 `{"msg":"请求访问：/admin，认证失败，无法访问系统资源","code":401}`。后端把 401 包在 200 里下发，检测器只看状态码，于是判成「管理接口匿名可访问」。
+  - `admin_page_exposure` ×4/站点（high）：站点是 umi 前端路由，任意未知路径都返回同一份 521 字节的 app shell；`/admin`、`/management` 拿到的都是首页，不是后台。
+  - `exposed_endpoint` ×2/站点（high）：错误页把请求路径回显进 `认证失败` 正文，`kubernetes-dashboard` / `silences` 这些 marker 撞上了自己的回显，判定「暴露 K8s Dashboard / Alertmanager」。
+  - `unauthorized_access` ×1/站点（high）：同上，证据字段甚至是空的。
+- 新增 `app/plugins/probe_guard.py:looks_like_protected_response()`，一条判据覆盖三种形态：① 状态码 401/403/407；② 200 响应体里的 `code` / `status` / `errno` / `errorCode` 等字段为 401/403；③ 短正文（≤2000 字）出现「认证失败 / 未登录 / 请先登录 / 无权访问 / unauthorized / access denied」等表述。长正文不参与关键词判定，避免把真实后台页里的「退出登录」当成拦截。
+- `ProtectedRouteExposureDetector` 接入该判据；兜底指纹判断从「只对非接口路径」改为**全路径生效**——整站兜底时 `/api/*` 返回的也是同一份 shell。
+- `SensitiveEndpointDetector` 接入同一判据，并在匹配 marker 前先剔除正文里回显的请求路径，避免 marker 撞上自己的回显。
+- `main.py:detect_unauthorized_access` 同步接入两条判据，消除「证据为空也报 high」的情况。
+- 修复后复跑同一批目标：**22 条 → 2 条**，误报 0。剩下 2 条是 `header_missing`（缺少 HSTS），经独立核验属实——该站点所有响应（首页、`/admin`、`/api/*`）都不下发 `Strict-Transport-Security`。
+- 新增 `tests/test_v122_protected_route_exposure.py`（6 个用例）：401/403 状态、200 套 401 业务码、短正文认证失败分别判为受保护；真实后台页不误判；`admin_api_exposure` 与 `admin_page_exposure` 两种误报形态各一个反例；真正敞开的后台页必须照报；`exposed_endpoint` 的路径回显不构成证据。
+
 ## [12.2.0] - 2026-12-06
 
 ### 新增 - 误报率回归靶场

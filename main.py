@@ -518,6 +518,7 @@ from app.metrics import setup_metrics, record_scan_start, record_scan_end, recor
 from app.middleware import request_id_middleware
 from app.plugins import Finding
 from app.plugins.builtin import register_builtin_detectors
+from app.plugins.probe_guard import is_generic_fallback, looks_like_protected_response
 from app.reporting.grouping import group_findings
 from app.quality.feedback_loop import apply_user_feedback
 from app.remediation import generate_remediation_plan
@@ -3832,6 +3833,12 @@ async def detect_unauthorized_access(base_url: str) -> list[dict]:
                     continue
                 body = _safe_read_body(resp)
                 body_lower = body.lower()
+                # 200 里套 401 业务码时，这是「被拦住」而不是「放行」
+                if looks_like_protected_response(resp.status_code, body):
+                    continue
+                # 前端路由站点对任意路径都返同一页，探到的是兜底页而非受保护路由
+                if await is_generic_fallback(client, origin, resp.status_code, body):
+                    continue
                 if any(term in body_lower for term in login_keywords):
                     continue
                 if resp.status_code in (301, 302, 303, 307, 308):

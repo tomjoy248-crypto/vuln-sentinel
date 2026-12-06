@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import secrets
 from typing import Any
 
@@ -77,6 +78,69 @@ async def is_generic_fallback(client: Any, origin: str, status: int, text: str) 
         return False
     fp = await catch_all_fingerprint(client, origin)
     return is_catch_all(fp, status, text)
+
+
+#: 明确表示「未认证 / 无权访问」的状态码
+PROTECTED_STATUS = frozenset({401, 403, 407})
+
+#: 正文里出现这些词，说明资源是被拦下来的，而不是被放行的
+_PROTECTED_TEXT_HINTS = (
+    "认证失败",
+    "认证不通过",
+    "未认证",
+    "未登录",
+    "请先登录",
+    "请登录后",
+    "登录已过期",
+    "登录失效",
+    "无权访问",
+    "无权限",
+    "没有权限",
+    "权限不足",
+    "访问被拒绝",
+    "unauthorized",
+    "unauthenticated",
+    "forbidden",
+    "access denied",
+    "login required",
+    "not logged in",
+    "invalid token",
+)
+
+#: 业务码字段名，很多后端把 401 包在 200 的响应体里
+_CODE_FIELD_RE = re.compile(
+    r'"(?:code|status|statuscode|status_code|errno|errorcode|error_code|err_code)"'
+    r'\s*:\s*"?(\d{3})"?',
+    re.IGNORECASE,
+)
+
+#: 只有「短正文」才按关键词判，避免把真实后台页面里的「退出登录」当成拦截
+_TEXT_HINT_MAX_LEN = 2000
+
+
+def looks_like_protected_response(status: int, text: str) -> bool:
+    """这个响应是不是「被认证拦下来的」，而不是「匿名就能拿到内容」。
+
+    实际测试中最常见的坑：后端把 401 包在 HTTP 200 里下发，
+    正文是 ``{"msg":"...认证失败，无法访问系统资源","code":401}``。
+    只看状态码的检测器会把这种响应判成「匿名可访问」，直接报 critical。
+    """
+    if status in PROTECTED_STATUS:
+        return True
+
+    body = (text or "")[:4000]
+    if not body:
+        return False
+
+    match = _CODE_FIELD_RE.search(body)
+    if match and int(match.group(1)) in PROTECTED_STATUS:
+        return True
+
+    if len(body) <= _TEXT_HINT_MAX_LEN:
+        lowered = body.lower()
+        if any(hint in lowered for hint in _PROTECTED_TEXT_HINTS):
+            return True
+    return False
 
 
 def looks_like_html_document(content_type: str, text: str) -> bool:

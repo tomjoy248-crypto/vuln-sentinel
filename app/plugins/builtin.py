@@ -13,7 +13,11 @@ from urllib.parse import parse_qs, unquote, urljoin, urlparse
 import httpx
 
 from app.plugins import BaseVulnDetector, Evidence, Finding, ScanContext, VulnLocation
-from app.plugins.probe_guard import is_generic_fallback, looks_like_html_document
+from app.plugins.probe_guard import (
+    is_generic_fallback,
+    looks_like_html_document,
+    looks_like_protected_response,
+)
 
 logger = logging.getLogger("vuln_sentinel.plugins.builtin")
 
@@ -1067,13 +1071,27 @@ class ProtectedRouteExposureDetector(BaseVulnDetector):
                         continue
 
                     body = resp.text or ""
+
+                    # 后端把 401 包在 200 里下发时，这里拿到的是「被拦住」而不是「放行」。
+                    # 只看状态码会把这种情况判成 critical 的匿名可访问。
+                    if looks_like_protected_response(resp.status_code, body):
+                        continue
+
+                    is_api_path = rel_path.startswith("/api/")
+                    # 与「不存在的路径」返回完全一致 → 这个路径并不存在，站点在兜底。
+                    # 接口路径同样适用：整站兜底时 /api/* 也会返回同一份 shell。
+                    if await is_generic_fallback(
+                        client, origin, resp.status_code, body
+                    ):
+                        continue
+
                     header_map = dict(resp.headers)
                     if _looks_like_login_or_challenge(body, header_map):
                         continue
 
                     body_lower = body.lower()
                     content_type = (resp.headers.get("content-type") or "").lower()
-                    is_api = rel_path.startswith("/api/")
+                    is_api = is_api_path
                     has_sensitive_json = False
                     matched_keys: list[str] = []
                     if is_api and ("json" in content_type or body.lstrip().startswith(("{", "["))):
@@ -2492,7 +2510,11 @@ class SensitiveEndpointDetector(BaseVulnDetector):
                         client, origin, resp.status_code, raw_text
                     ):
                         continue
-                    body = raw_text.lower()
+                    # 200 里套 401 业务码：资源是被拦下来的，不是被放行的
+                    if looks_like_protected_response(resp.status_code, raw_text):
+                        continue
+                    # 错误页常把请求路径原样回显，marker 会撞上自己的回显
+                    body = raw_text.lower().replace(rel_path.lower(), " ")
                     matched_markers = [
                         marker for marker in markers if marker.lower() in body
                     ]
