@@ -52,6 +52,8 @@ if (-not $backend) { throw 'Bundled backend executable was not found after insta
 # 打开 WebView2 的远程调试端口，后面要验证前端真的渲染出来了——只验后端会漏掉白屏。
 $cdpPort = 9333
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$cdpPort"
+$backendLog = Join-Path $env:TEMP 'vuln-sentinel-backend-startup.log'
+$backendLogOffset = if (Test-Path $backendLog) { (Get-Item $backendLog).Length } else { 0 }
 $running = Start-Process -FilePath $app.FullName -PassThru
 Start-Sleep -Seconds 5
 if ($running.HasExited) { throw 'Installed desktop application exited during startup smoke test' }
@@ -70,35 +72,79 @@ if (-not $backendReady) { throw 'Bundled backend did not become reachable on 127
 # 前端渲染校验：后端活着不代表用户能看见界面。
 # 只验 /health/live 会放过「窗口全白、页面停在 about:blank」这类缺陷——
 # 12.3.1 的安装包就是这样一路绿灯、实际装出来是白屏。
-function Wait-WebviewRendered([int]$port, [int]$timeoutSeconds) {
-  $deadline = (Get-Date).AddSeconds($timeoutSeconds)
-  $lastSeen = 'no target'
-  while ((Get-Date) -lt $deadline) {
-    try {
-      $targets = Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/list" -TimeoutSec 3
-      foreach ($t in @($targets)) {
-        if ($t.type -ne 'page') { continue }
-        $lastSeen = "url='$($t.url)' title='$($t.title)'"
-        if ($t.url -match '^https?://tauri\.localhost' -and $t.title) {
-          return $lastSeen
-        }
-      }
-    } catch {
-      $lastSeen = "CDP 不可用: $($_.Exception.Message)"
-    }
-    Start-Sleep -Milliseconds 800
+$script:uiDiag = @()
+function Add-UiDiag([string]$text) { $script:uiDiag += $text }
+
+# 判据一（主）：前端 JS 真的跑起来了，就一定会向后端要 /api/config（publicConfig）。
+# 白屏时页面根本没有 JS 上下文，这条请求不会出现——比 CDP 更直接、更不挑环境。
+function Test-FrontendAlive([string]$logPath, [long]$offset) {
+  if (-not (Test-Path $logPath)) { return $null }
+  $stream = [System.IO.File]::Open($logPath, 'Open', 'Read', 'ReadWrite')
+  try {
+    if ($offset -gt $stream.Length) { $offset = 0 }
+    [void]$stream.Seek($offset, 'Begin')
+    $reader = New-Object System.IO.StreamReader($stream)
+    $text = $reader.ReadToEnd()
+  } finally {
+    $stream.Dispose()
+  }
+  if ($text -match 'GET /api/(config|version)') {
+    $hit = ($text -split "`n" | Where-Object { $_ -match 'GET /api/(config|version)' } | Select-Object -Last 1)
+    return $hit.Trim()
   }
   return $null
 }
 
-$rendered = Wait-WebviewRendered $cdpPort 60
+# 判据二（辅）：WebView2 远程调试端口里页面 URL 是否已指向 tauri 页面。
+function Get-CdpPageState([int]$port) {
+  try {
+    $targets = Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/list" -TimeoutSec 3
+    $state = @()
+    foreach ($t in @($targets)) {
+      $state += "[$($t.type)] url='$($t.url)' title='$($t.title)'"
+    }
+    if ($state.Count -eq 0) { return 'no target' }
+    return ($state -join '; ')
+  } catch {
+    return "CDP 不可用: $($_.Exception.Message)"
+  }
+}
+
+$rendered = $null
+$deadline = (Get-Date).AddSeconds(60)
+while ((Get-Date) -lt $deadline) {
+  $rendered = Test-FrontendAlive $backendLog $backendLogOffset
+  if ($rendered) { break }
+  Add-UiDiag ("t+{0:N0}s | {1}" -f ((Get-Date) - ($deadline.AddSeconds(-60))).TotalSeconds, (Get-CdpPageState $cdpPort))
+  $script:uiDiag = $script:uiDiag | Select-Object -Last 4
+  Start-Sleep -Milliseconds 1200
+}
 if (-not $rendered) {
   $marks = ''
   Get-ChildItem -Path $env:TEMP -Filter 'vs-mark-*.txt' -ErrorAction SilentlyContinue |
     ForEach-Object { $marks += "  $($_.Name)`n" }
+  $tail = if (Test-Path $backendLog) { (Get-Content $backendLog -Tail 12) -join "`n" } else { '(无后端日志)' }
   $shellLog = Join-Path $env:TEMP 'vuln-sentinel-shell.log'
-  $tail = if (Test-Path $shellLog) { (Get-Content $shellLog -Tail 15) -join "`n" } else { '(无壳日志)' }
-  throw "WebView2 没有渲染出前端页面（最后状态: $lastSeen）`n阶段标记:`n$marks`n壳日志尾部:`n$tail"
+  $shellTail = if (Test-Path $shellLog) { (Get-Content $shellLog -Tail 10) -join "`n" } else { '(无壳日志)' }
+  $listening = try { (Get-NetTCPConnection -LocalPort $cdpPort -State Listen -ErrorAction Stop | Measure-Object).Count } catch { 'n/a' }
+  $windowTitle = (Get-Process -Id $running.Id -ErrorAction SilentlyContinue).MainWindowTitle
+  $webviewChildren = (Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.ParentProcessId -eq $running.Id } | Measure-Object).Count
+  $diag = $script:uiDiag -join "`n"
+  throw @"
+前端没有渲染出来：60 秒内后端没有收到任何 GET /api/config（说明页面里没有可执行的 JS）
+CDP 端口 $cdpPort 监听数: $listening
+窗口标题: '$windowTitle'
+本应用派生的 msedgewebview2 进程数: $webviewChildren
+CDP 采样:
+$diag
+阶段标记:
+$marks
+后端日志尾部:
+$tail
+壳日志尾部:
+$shellTail
+"@
 }
 Write-Host "UI render check passed: $rendered"
 
