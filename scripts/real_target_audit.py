@@ -293,9 +293,124 @@ def report(result: dict[str, Any], verbose: bool) -> None:
                     print(f"               {it['evidence'][:120]}")
 
 
+def load_targets(cli_urls: list[str], targets_file: str) -> list[str]:
+    """合并命令行与清单文件里的目标，归一化并去重。
+
+    清单文件一行一个，``#`` 开头为注释。不带 scheme 的按 https 补全——
+    资产清单里经常只写域名。
+    """
+    raw: list[str] = list(cli_urls or [])
+    if targets_file:
+        path = Path(targets_file)
+        if not path.exists():
+            raise SystemExit(f"清单文件不存在：{path}")
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            raw.append(line)
+
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in raw:
+        url = item.strip()
+        if not url:
+            continue
+        if not url.startswith(("http://", "https://")):
+            url = "https://" + url
+        if url in seen:
+            continue
+        seen.add(url)
+        out.append(url)
+    return out
+
+
+def write_markdown(results: list[dict[str, Any]], path: Path, args: Any) -> None:
+    """输出可 triage 的 markdown 报告：按检测器分组，逐条列出证据。"""
+    total = sum(len(r.get("findings") or []) for r in results)
+    sev_total: dict[str, int] = {}
+    for r in results:
+        for f in r.get("findings") or []:
+            sev_total[f["severity"]] = sev_total.get(f["severity"], 0) + 1
+
+    lines: list[str] = [
+        "# 真实目标准确率回归报告",
+        "",
+        f"- 生成时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
+        f"- 目标数：{len(results)}",
+        f"- 模式：{'被动（不发注入 payload）' if args.passive else '全量检测器'}",
+        f"- finding 总数：{total}",
+        "",
+        "## 总览",
+        "",
+        "| 目标 | 状态 | 入口 | finding | 分级 |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for r in results:
+        if r.get("error"):
+            lines.append(f"| {r['url']} | ✗ {r['error'][:40]} | - | - | - |")
+            continue
+        by_sev: dict[str, int] = {}
+        for f in r["findings"]:
+            by_sev[f["severity"]] = by_sev.get(f["severity"], 0) + 1
+        sev_txt = " ".join(f"{s} {by_sev[s]}" for s in SEVERITY_ORDER if s in by_sev) or "-"
+        lines.append(
+            f"| {r['url']} | {r.get('status')} | "
+            f"{len(r.get('endpoints') or [])} | {len(r['findings'])} | {sev_txt} |"
+        )
+
+    # 按检测器汇总：一眼看出哪一类结论最多，通常是误报高发区
+    all_groups: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    for r in results:
+        for f in r.get("findings") or []:
+            all_groups.setdefault(f["type"] or "(未命名)", []).append((r["url"], f))
+    if all_groups:
+        lines += ["", "## 按检测器汇总", "", "| 检测器 | 条数 | 最高级别 | 覆盖目标数 |", "| --- | --- | --- | --- |"]
+        for dtype in sorted(all_groups, key=lambda t: (-len(all_groups[t]), t)):
+            items = all_groups[dtype]
+            top = max((f["severity"] for _, f in items), key=_sev_rank)
+            hosts = len({u for u, _ in items})
+            lines.append(f"| {dtype} | {len(items)} | {top} | {hosts} |")
+
+    lines += ["", "## 明细", ""]
+    for r in results:
+        if r.get("error"):
+            continue
+        groups: dict[str, list[dict[str, Any]]] = {}
+        for f in r["findings"]:
+            groups.setdefault(f["type"] or "(未命名)", []).append(f)
+        lines.append(f"### {r['url']}")
+        lines.append("")
+        if not groups:
+            lines += ["（无 finding）", ""]
+            continue
+        for dtype in sorted(groups, key=lambda t: (_sev_rank(groups[t][0]["severity"]), t)):
+            items = groups[dtype]
+            sev = max((i["severity"] for i in items), key=_sev_rank)
+            lines.append(f"- **{sev}** `{dtype}` × {len(items)}")
+            for it in items[:20]:
+                loc = it["url"] + (f" ?{it['param']}" if it["param"] else "")
+                lines.append(f"  - {it['title']}")
+                lines.append(f"    - 位置：`{loc}`")
+                if it["evidence"]:
+                    lines.append(f"    - 证据：{it['evidence'][:200]}")
+        lines.append("")
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines), encoding="utf-8")
+    print(f"\nmarkdown 报告已写入 {path}")
+
+
 async def main_async(args: argparse.Namespace) -> int:
+    targets = load_targets(args.urls, args.targets_file)
+    if not targets:
+        print("没有可扫描的目标")
+        return 2
+    print(f"目标 {len(targets)} 个，模式={'被动' if args.passive else '全量'}")
+    print("仅限你已获授权的资产。\n")
+
     results = []
-    for url in args.urls:
+    for url in targets:
         results.append(
             await scan_target(
                 url,
@@ -318,17 +433,32 @@ async def main_async(args: argparse.Namespace) -> int:
             json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8"
         )
         print(f"\n原始结果已写入 {out_path}")
+
+    if args.report_md:
+        write_markdown(results, Path(args.report_md), args)
     return 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="真实授权目标准确率回归")
-    parser.add_argument("urls", nargs="+", help="目标 URL（必须是你已获授权的资产）")
+    parser.add_argument("urls", nargs="*", help="目标 URL（必须是你已获授权的资产）")
+    parser.add_argument(
+        "--targets-file",
+        default="",
+        help="资产清单文件，一行一个 URL，# 开头为注释；与位置参数合并去重",
+    )
     parser.add_argument("--passive", action="store_true", help="只跑插件检测器，不发主动 payload")
     parser.add_argument("--max-endpoints", type=int, default=4, help="页面发现的最大页数")
     parser.add_argument("--out", default="", help="结果 JSON 落盘路径")
+    parser.add_argument(
+        "--report-md",
+        default="",
+        help="输出 markdown 逐条 triage 报告（推荐配合 --out 一起用）",
+    )
     parser.add_argument("--verbose", "-v", action="store_true", help="打印每条 finding 的证据摘要")
     args = parser.parse_args()
+    if not args.urls and not args.targets_file:
+        parser.error("至少给一个 URL 或用 --targets-file 指定清单")
     return asyncio.run(main_async(args))
 
 

@@ -1,0 +1,95 @@
+name: Nightly Accuracy
+
+# 准确率回归不适合每次 push 都跑：误报靶场约 10 分钟，且它验证的是
+# 「检测判据有没有退化」，不是「这次改动有没有语法错」。放 nightly。
+on:
+  schedule:
+    # UTC 18:00 = 北京时间 02:00，避开白天提交高峰
+    - cron: "0 18 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: nightly-accuracy
+  cancel-in-progress: false
+
+jobs:
+  false-positive-audit:
+    name: 误报靶场（三站）
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run false-positive audit
+        run: |
+          mkdir -p .audit
+          python scripts/false_positive_audit.py 2>&1 | tee .audit/audit.log
+          # 脚本退出码非 0 表示存在误报或漏报，pipeline 直接失败
+        timeout-minutes: 30
+
+      - name: Upload audit artifacts
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: false-positive-audit
+          path: |
+            .audit/audit.log
+            .audit/fp_report.json
+          retention-days: 30
+          if-no-files-found: warn
+
+  oast-e2e:
+    name: OAST 带外通道端到端
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      # 只起本地 HTTP 记录端点 + 本地 SSRF/XXE/命令注入靶场，
+      # 不访问任何外部目标，也不依赖真实域名与 DNS。
+      - name: Run OAST end-to-end check
+        run: python scripts/oast_e2e_check.py
+        timeout-minutes: 5
+
+      - name: Run OAST unit tests
+        run: pytest tests/test_v123_oast.py -q
+
+  summary:
+    name: 汇总
+    needs: [false-positive-audit, oast-e2e]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Report
+        run: |
+          echo "误报靶场: ${{ needs.false-positive-audit.result }}"
+          echo "OAST 端到端: ${{ needs.oast-e2e.result }}"
+          if [ "${{ needs.false-positive-audit.result }}" != "success" ] || \
+             [ "${{ needs.oast-e2e.result }}" != "success" ]; then
+            echo "::error::准确率回归未通过，查看上方 job 日志"
+            exit 1
+          fi
