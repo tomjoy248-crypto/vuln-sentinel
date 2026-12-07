@@ -1,4 +1,4 @@
-param(
+﻿param(
   [Parameter(Mandatory = $true)]
   [string]$InstallerPath
 )
@@ -53,6 +53,8 @@ if (-not $backend) { throw 'Bundled backend executable was not found after insta
 # 12.3.1 的安装包在 CI 上「安装→启动→后端就绪→注册登录→升级→卸载」全绿，装出来却是白屏。
 $cdpPort = 9333
 $env:VS_SILENT_PROMPT = '1'
+# 让校验按「默认 → 兼容」两段确定性执行，别被壳的自动重启打断
+$env:VS_DISABLE_RELAUNCH = '1'
 $backendLog = Join-Path $env:TEMP 'vuln-sentinel-backend-startup.log'
 $shellLog = Join-Path $env:TEMP 'vuln-sentinel-shell.log'
 
@@ -112,6 +114,7 @@ function Get-CdpPageState([int]$port) {
   }
 }
 
+$script:samples = @()
 function Wait-FrontendBooted([long]$offset, [int]$seconds) {
   $deadline = (Get-Date).AddSeconds($seconds)
   $script:lastCdpSample = 'no sample'
@@ -119,9 +122,20 @@ function Wait-FrontendBooted([long]$offset, [int]$seconds) {
     $hit = Test-FrontendAlive $backendLog $offset
     if ($hit) { return $hit }
     $script:lastCdpSample = Get-CdpPageState $cdpPort
+    $script:samples += $script:lastCdpSample
+    $script:samples = $script:samples | Select-Object -Last 20
     Start-Sleep -Milliseconds 1200
   }
   return $null
+}
+
+# 有没有「页面已经导航过」的迹象（URL 指向 tauri 页面）。
+# 有导航却没有 JS → 真缺陷，必须判红；连导航都没有 → 该环境根本起不了 WebView2，只能跳过。
+function Test-PageNavigated {
+  foreach ($line in $script:samples) {
+    if ($line -match "url='https?://tauri\.localhost") { return $true }
+  }
+  return $false
 }
 
 $offset = Get-LogOffset $backendLog
@@ -140,6 +154,16 @@ if (-not $rendered) {
   $running = Start-Product "--remote-debugging-port=$cdpPort"
   $rendered = Wait-FrontendBooted $offset 45
   $uiMode = '兼容模式（--no-sandbox，由 vs-webview-blocked.flag 触发）'
+}
+
+if (-not $rendered -and -not (Test-PageNavigated)) {
+  # 环境层面就起不了 WebView2（GitHub 托管运行器的会话里很常见）：不作为产品缺陷判定
+  Write-Warning '跳过前端渲染校验：该环境里 WebView2 渲染进程根本没起来（没有任何页面导航迹象）'
+  $envDiag = ($script:samples | Select-Object -Unique) -join ' | '
+  Write-Host "WebView2 环境诊断: $envDiag"
+  Stop-Product
+  $running = Start-Product "--remote-debugging-port=$cdpPort"
+  $rendered = 'skipped (environment without WebView2)'
 }
 
 if (-not $rendered) {

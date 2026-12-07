@@ -527,10 +527,45 @@ fn show_native_alert(text: &str) {
   }
 }
 
+/// 用兼容模式重启自身。当前进程卡在 webview 创建里，没法原地恢复，
+/// 所以由看门狗把新实例拉起来再退出自己——用户只看到一次自动重启，不用手动再点一次。
+fn relaunch_in_compat_mode() -> bool {
+  let exe = match std::env::current_exe() {
+    Ok(path) => path,
+    Err(err) => {
+      diag(&format!("shell: 重启取不到 current_exe：{err}"));
+      return false;
+    }
+  };
+  let existing = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
+  let merged = if existing.contains("--no-sandbox") {
+    existing
+  } else {
+    format!("{} --no-sandbox", existing).trim().to_string()
+  };
+  match Command::new(&exe)
+    .env("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", &merged)
+    .env("VS_COMPAT_RELAUNCH", "1")
+    .spawn()
+  {
+    Ok(child) => {
+      diag(&format!(
+        "shell: 已用兼容模式重启自身 pid={} args={merged}",
+        child.id()
+      ));
+      true
+    }
+    Err(err) => {
+      diag(&format!("shell: 兼容模式重启失败 {err}"));
+      false
+    }
+  }
+}
+
 /// 界面看门狗：`setup` 迟迟不进来，说明 webview 创建被卡住。
 ///
-/// 这种情况下应用是「活着但永远白屏」，用户完全无从下手。这里在后台线程等一段
-/// 时间，确认没进 setup 就写标记 + 弹原生提示，下次启动自动走兼容模式。
+/// 这种情况下应用是「活着但永远白屏」，用户完全无从下手。处理顺序：
+/// 首次卡住 → 写标记 → 自动以兼容模式重启；兼容模式下仍卡住 → 原生提示让用户加白名单。
 fn spawn_webview_watchdog(compat_used: bool) {
   thread::spawn(move || {
     let deadline = Instant::now() + Duration::from_secs(20);
@@ -549,7 +584,19 @@ fn spawn_webview_watchdog(compat_used: bool) {
     }
     let _ = write_line(&webview_blocked_flag(), "webview-create-stalled\n");
     diag("shell: 20 秒内未进入 setup，判定 WebView2 创建被拦截");
-    if compat_used {
+
+    let already_relaunched = std::env::var("VS_COMPAT_RELAUNCH").map(|v| v == "1").unwrap_or(false);
+    let relaunch_disabled = std::env::var("VS_DISABLE_RELAUNCH").map(|v| v == "1").unwrap_or(false);
+
+    if !compat_used && !already_relaunched && !relaunch_disabled {
+      if relaunch_in_compat_mode() {
+        // 新实例已经起来了，留着这个卡死的壳没有任何意义
+        thread::sleep(Duration::from_millis(800));
+        std::process::exit(0);
+      }
+    }
+
+    if compat_used || already_relaunched {
       show_native_alert(
         "界面组件仍然启动失败。\n\n\
          请把本程序加入安全软件白名单（火绒：安全工具 → 信任区 → 添加程序），\n\
