@@ -84,5 +84,6 @@ sudo python scripts/oast_server.py --domain oast.example.com --ip <服务器IP>
 ## 相关文件
 - [安全策略](SECURITY.md)
 - [生产部署指南](docs/deployment.md)
+- [批量授权资产回归（`--check-targets`）](docs/BATCH_TARGET_AUDIT.md)
 - [Windows 验收清单](docs/windows-acceptance-checklist.md)
 - [当前状态](docs/STATUS.md)

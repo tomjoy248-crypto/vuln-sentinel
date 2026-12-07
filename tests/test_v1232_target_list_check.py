@@ -160,3 +160,15 @@ def test_cli_exposes_check_targets_flag():
     src = inspect.getsource(audit.main)
     assert "--check-targets" in src
     assert argparse  # 保持 import 有用，避免 lint 报未使用
+
+
+def test_pad_counts_cjk_as_two_columns():
+    """输出是对给人看的表，中英混排不能按字符数补空格，否则列会歪。"""
+
+    assert audit._display_width("状态") == 4
+    assert audit._display_width("OK") == 2
+    assert audit._display_width("→") == 1 or audit._display_width("→") == 2  # 依终端而定
+    assert audit._pad("状态", 10) == "状态" + " " * 6
+    assert audit._pad("OK", 4) == "OK  "
+    assert audit._pad("超长文本内容", 4) == "超长文本内容"  # 不截断，只补不剪
+

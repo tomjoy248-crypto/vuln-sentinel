@@ -29,6 +29,7 @@
 | [Windows 客户端初始化](WINDOWS_CLIENT_SETUP.md) | 客户端首次运行步骤 |
 | [Windows 桌面壳打包](WINDOWS_DESKTOP_BUILD_AND_START.md) | 本地构建与启动流程 |
 | [PDF 交付说明](pdf-delivery-guide.md) | PDF 交付物的生成与检查 |
+| [批量授权资产回归](BATCH_TARGET_AUDIT.md) | `--check-targets` 清单校验、批量扫描与报告读取 |
 
 ## 验收与交付
 

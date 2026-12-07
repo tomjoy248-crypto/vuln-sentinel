@@ -31,6 +31,7 @@ import asyncio
 import json
 import sys
 import time
+import unicodedata
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -337,6 +338,18 @@ def load_targets(cli_urls: list[str], targets_file: str) -> list[str]:
     return out
 
 
+def _display_width(text: str) -> int:
+    """按终端显示宽度算：中文/全角占 2 列。
+
+    Python 的 ``:<10`` 是按字符数补空格，中英混排时列会歪。
+    """
+    return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in text)
+
+
+def _pad(text: str, width: int) -> str:
+    return text + " " * max(0, width - _display_width(text))
+
+
 @asynccontextmanager
 async def _audit_client(client: httpx.AsyncClient | None, timeout: float):
     """复用外部传入的 client（测试用），否则自建一个宽松的。
@@ -366,8 +379,7 @@ async def check_targets(
     先把清单摸一遍，把不可达的剔出去，扫描结果的噪声会少一大截。
     """
     print(f"校验 {len(targets)} 个目标（只发 GET，不跑检测器）\n")
-    header = f"{'状态':<10}{'码':<5}{'耗时':<8}{'目标'}"
-    print(header)
+    print(_pad("状态", 10) + _pad("码", 5) + _pad("耗时", 8) + "目标")
     print("-" * 78)
 
     reachable: list[str] = []
@@ -379,24 +391,25 @@ async def check_targets(
                 resp = await client.get(url)
                 cost = time.monotonic() - t0
                 code = resp.status_code
-                note = "OK"
+                ok = 200 <= code < 400
+                redirect = ""
                 if resp.url and str(resp.url).rstrip("/") != url.rstrip("/"):
-                    note = f"→ {resp.url}"
-                if 200 <= code < 400:
+                    redirect = f"  → {resp.url}"
+                if ok:
                     reachable.append(url)
                 else:
                     problems.append(f"{url}（HTTP {code}）")
-                print(f"{note[:9]:<10}{code:<5}{cost:>6.2f}s {url}")
+                print(_pad("OK" if ok else "非2xx", 10) + _pad(str(code), 5) + _pad(f"{cost:.2f}s", 8) + url + redirect)
             except httpx.ConnectTimeout:
-                print(f"{'超时':<10}{'-':<5}{timeout:>6.1f}s {url}")
+                print(_pad("超时", 10) + _pad("-", 5) + _pad(f"{timeout:.1f}s", 8) + url)
                 problems.append(f"{url}（连接超时）")
             except httpx.ConnectError as exc:
                 msg = str(exc)
                 kind = "DNS失败" if "Name or service" in msg or "resolve" in msg.lower() else "连接失败"
-                print(f"{kind:<10}{'-':<5}{'':<7} {url}")
+                print(_pad(kind, 10) + _pad("-", 5) + _pad("", 8) + url)
                 problems.append(f"{url}（{kind}）")
             except Exception as exc:  # noqa: BLE001 - 校验阶段不区分异常类型，如实打印
-                print(f"{'异常':<10}{'-':<5}{'':<7} {url} :: {type(exc).__name__}")
+                print(_pad("异常", 10) + _pad("-", 5) + _pad("", 8) + f"{url} :: {type(exc).__name__}")
                 problems.append(f"{url}（{type(exc).__name__}）")
 
     print("-" * 78)
