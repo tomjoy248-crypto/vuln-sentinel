@@ -153,6 +153,129 @@ async def _run_cross_validation(findings: list[dict[str, Any]]) -> list[dict[str
         return findings
 
 
+#: OAST 命中后按探测类型生成的结论。``confidence`` 一律 high——回连记录是
+#: 目标服务器自己发起的请求，不存在「可能是误报」的余地。
+_OAST_TEMPLATES: dict[str, dict[str, Any]] = {
+    "ssrf": {
+        "title": "SSRF 漏洞（带外回连已确认）",
+        "severity": "critical",
+        "owasp": "A10:2021 - Server-Side Request Forgery",
+        "cwe": "CWE-918",
+        "what": "参数被当作后端请求目标，服务器替攻击者访问了外部地址",
+        "impact": "可探测内网拓扑、访问云元数据获取临时凭据、绕过边界防火墙",
+        "fix": (
+            "禁止用户输入直接作为后端请求目标；对目标做 DNS 解析后校验 IP 段，"
+            "并只放行协议与端口白名单。重定向要逐跳校验，不能只在入口校验一次。"
+        ),
+    },
+    "xxe": {
+        "title": "盲 XXE 漏洞（带外回连已确认）",
+        "severity": "high",
+        "owasp": "A05:2021 - Security Misconfiguration",
+        "cwe": "CWE-611",
+        "what": "XML 解析器加载了外部实体，解析阶段就去请求了攻击者指定的 DTD",
+        "impact": "可读取服务器本地文件、探测内网服务，个别环境下可造成 SSRF 或拒绝服务",
+        "fix": (
+            "禁用 DTD 与外部实体。Java: factory.setFeature("
+            "\"http://apache.org/xml/features/disallow-doctype-decl\", true)；"
+            "Python: defusedxml 替换标准库 ElementTree；PHP: libxml_disable_entity_loader(true)。"
+        ),
+    },
+    "cmdi": {
+        "title": "命令注入漏洞（带外回连已确认）",
+        "severity": "critical",
+        "owasp": "A03:2021 - Injection",
+        "cwe": "CWE-78",
+        "what": "参数被拼进系统命令，服务器执行了注入的 curl / nslookup",
+        "impact": "可直接在服务器上执行任意命令，通常意味着主机完全沦陷",
+        "fix": (
+            "不要拼接命令字符串。Python 用 subprocess.run([...], shell=False)；"
+            "Node.js 用 execFile 传参数数组；Java 用 ProcessBuilder 传 List。"
+            "无法避免拼接时用白名单校验参数取值。"
+        ),
+    },
+}
+
+
+def _oast_finding(probe: Any, hits: list[Any]) -> Any:
+    """把一条回连记录翻译成 finding。"""
+    from app.plugins import Evidence, Finding, FixSuggestion, VulnLocation
+
+    tpl = _OAST_TEMPLATES.get(probe.kind)
+    if tpl is None:  # 未知类型不猜结论
+        return None
+
+    param = str(probe.meta.get("param") or "")
+    evidence_lines = [hit.describe() for hit in hits[:5]]
+    return Finding(
+        title=tpl["title"],
+        type=probe.kind,
+        severity=tpl["severity"],
+        description=(
+            f"参数 '{param}' 处注入的回连地址被目标服务器实际访问："
+            + "；".join(evidence_lines)
+            + f"。目标发起了对 {probe.host} 的请求，说明{tpl['what']}。"
+        ),
+        url=probe.target or "",
+        location=VulnLocation(
+            url=probe.target or "",
+            parameter=param,
+            parameter_type="url_parameter" if param else "path",
+            snippet=probe.host,
+        ),
+        evidence=Evidence(
+            extra={
+                "oast_host": probe.host,
+                "oast_kind": probe.kind,
+                "callback_count": len(hits),
+                "callbacks": evidence_lines,
+                "remote": [hit.remote for hit in hits[:5]],
+                "protocols": sorted({hit.protocol for hit in hits}),
+            }
+        ),
+        fix_suggestion=tpl["fix"],
+        confidence="high",
+        owasp_category=tpl["owasp"],
+        cwe_id=tpl["cwe"],
+        fix=FixSuggestion(generic=tpl["fix"]),
+    )
+
+
+async def _collect_oast_findings() -> list[Any]:
+    """等本轮带外回连，把命中翻译成 finding。
+
+    OAST 未配置时 ``session.enabled`` 为 False，这里直接返回空——扫描行为与
+    升级前完全一致，不会因为没开通带外通道而少报或变慢。
+    """
+    from app.plugins import oast
+
+    session = oast.get_oast_session()
+    if not session.enabled or not session.probes:
+        return []
+
+    try:
+        hits_by_token = await session.collect()
+    except Exception as exc:
+        logger.warning("OAST 收网失败: %s", exc)
+        return []
+    finally:
+        await session.close()
+
+    if not hits_by_token:
+        logger.info("OAST：%d 个探测均无回连", len(session.probes))
+        return []
+
+    findings: list[Any] = []
+    for probe in session.probes:
+        hits = hits_by_token.get(probe.token) or []
+        if not hits:
+            continue
+        finding = _oast_finding(probe, hits)
+        if finding is not None:
+            findings.append(finding)
+    return findings
+
+
 async def run_plugin_scan(
     url: str,
     headers: dict[str, str],
@@ -162,6 +285,7 @@ async def run_plugin_scan(
     deep: bool = False,
     body: str = "",
     enable_verification: bool = True,
+    target_depth: str = "",
 ) -> dict[str, Any]:
     """使用插件化检测引擎执行扫描。
 
@@ -169,16 +293,26 @@ async def run_plugin_scan(
 
     后处理流水线：
       1. 插件检测器并行执行
+      1.9 带外通道收网（OAST）：等待本轮注入的回连记录
       2. 误报控制：启发式分析并标记潜在误报
       3. Finding 去重与关联：合并重复 finding，标注关联组
       4. 交叉验证：对关键漏洞类型进行多技术验证（可配置）
       5. 质量评估：生成扫描质量评分
+
+    ``target_depth`` 只用于决定要不要开 OAST：quick 档承诺 1-2 秒出结果，
+    等一个 12 秒的回连窗口会把预算撑爆。不传时按 standard 处理。
     """
     import src_scanner
 
     _ensure_plugins_registered()
     start_ts = time.time()
     phase_timings: dict[str, float] = {}  # phase_name -> elapsed_ms
+
+    # 每轮扫描都要干净的带外会话：上一轮的 probe 与命中不能带过来，
+    # 否则会把 A 站的回连算到 B 站头上。
+    from app.plugins import oast as _oast
+
+    _oast.reset_oast_session(enabled=(target_depth or "standard") != "quick")
 
     store = EvidenceStore(max_entries=50)
     src_scanner.set_evidence_store(store)
@@ -325,6 +459,14 @@ async def run_plugin_scan(
         except Exception as exc:
             logger.warning("Fuzzing engine failed: %s", exc)
         phase_timings["fuzzing"] = (time.time() - _phase_start) * 1000
+
+    # 1.9 带外通道收网：这一轮所有 OAST 注入只在这里等一次
+    _phase_start = time.time()
+    oast_findings = await _collect_oast_findings()
+    if oast_findings:
+        plugin_findings.extend(oast_findings)
+        logger.info("OAST 确认 %d 条带外证据", len(oast_findings))
+    phase_timings["oast"] = (time.time() - _phase_start) * 1000
 
     findings = findings_to_old_list(plugin_findings)
 
