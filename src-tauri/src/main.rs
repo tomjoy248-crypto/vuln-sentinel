@@ -70,6 +70,28 @@ fn write_line(path: &Path, line: &str) -> bool {
   }
 }
 
+/// 阶段标记。每一步单独一个文件，不依赖同一个日志文件是否还能写。
+///
+/// 排障时最怕「一条也没留下」，所以标记不复用同一个文件：临时目录写不进去就换
+/// 安装目录，都失败才退回共用日志。
+fn mark(name: &str) {
+  let content = format!("{name}\n");
+  let temp_file = std::env::temp_dir().join(format!("vs-mark-{name}.txt"));
+  if write_line(&temp_file, &content) {
+    diag(&format!("mark: {name}"));
+    return;
+  }
+  if let Ok(exe) = std::env::current_exe() {
+    if let Some(dir) = exe.parent() {
+      if write_line(&dir.join(format!("vs-mark-{name}.txt")), &content) {
+        diag(&format!("mark: {name}（安装目录）"));
+        return;
+      }
+    }
+  }
+  diag(&format!("mark: {name}（共用日志）"));
+}
+
 fn push_candidate(candidates: &mut Vec<(PathBuf, String)>, path: PathBuf, source: &str) {
   candidates.push((path, source.to_string()));
 }
@@ -371,6 +393,54 @@ fn inject_with_retry(window: &tauri::WebviewWindow, rounds: u32, interval: Durat
   }
 }
 
+/// 窗口是在 setup 之后才由 runtime 创建的，setup 里直接取可能拿不到。
+/// 这里在后台线程里轮询等待，既不会卡住主线程，也不受创建顺序影响。
+fn find_main_window(handle: &tauri::AppHandle, tries: u32) -> Option<tauri::WebviewWindow> {
+  for _ in 0..tries {
+    if let Some(window) = handle.get_webview_window("main") {
+      return Some(window);
+    }
+    thread::sleep(Duration::from_millis(100));
+  }
+  None
+}
+
+/// 启动流程全部跑在后台线程：找窗口 → 显示启动页 → 拉起后端 → 等就绪 → 收尾。
+///
+/// 放在独立线程的另一个原因是容错：本机若装了会拦截无签名程序的 HIPS，
+/// 任何一步被拖住都只影响这个线程，主线程的消息循环照常运转。
+fn startup_worker(window: tauri::WebviewWindow, handle: tauri::AppHandle, port: u16) {
+  let address = format!("127.0.0.1:{}", port);
+  mark("worker-start");
+
+  // 前 2 秒页面可能还在加载，多打几轮保证启动页真的出现
+  inject_with_retry(&window, 8, Duration::from_millis(250), || {
+    show_loading(&window, "正在启动本地安全体检服务，请稍候。");
+  });
+
+  if backend_alive_with_deadline(&address, Duration::from_secs(3)) {
+    mark("backend-already-alive");
+  } else {
+    match try_start_local_backend(&handle, port) {
+      Some(path) => {
+        mark("backend-spawn-requested");
+        diag(&format!("shell: 后端启动指令已发出 path={}", path.display()));
+      }
+      None => mark("backend-not-found"),
+    }
+  }
+
+  if wait_for_backend_ready(&address, 30) {
+    mark("backend-ready");
+    inject_with_retry(&window, 5, Duration::from_millis(200), || hide_loading(&window));
+  } else {
+    mark("backend-not-ready");
+    inject_with_retry(&window, 6, Duration::from_millis(240), || {
+      show_backend_fallback(&window);
+    });
+  }
+}
+
 fn main() {
   diag("=== Vuln Sentinel 桌面壳启动 ===");
   match std::env::current_exe() {
@@ -381,45 +451,16 @@ fn main() {
 
   tauri::Builder::default()
     .setup(|app| {
-      // setup 里第一行就落盘：主线程一旦卡住，这里能看出到底卡在哪一步
-      diag("shell: 进入 setup");
-      let port: u16 = 8011;
-      let address = format!("127.0.0.1:{}", port);
-
-      let window = match app.get_webview_window("main") {
-        Some(window) => window,
-        None => {
-          diag("shell: 没有找到 main 窗口");
-          return Ok(());
-        }
-      };
-
+      // setup 里第一行就留标记：主线程一旦卡住，也能看出到底进没进来
+      mark("setup-entered");
       let handle = app.handle().clone();
-      thread::spawn(move || {
-        // 前 2 秒页面可能还在加载，多打几轮保证启动页真的出现
-        inject_with_retry(&window, 8, Duration::from_millis(250), || {
-          show_loading(&window, "正在启动本地安全体检服务，请稍候。");
-        });
-
-        // 探测放到后台并限时：本机网络栈异常时绝不能让主线程或这个线程被拖死
-        if backend_alive_with_deadline(&address, Duration::from_secs(3)) {
-          diag("shell: 已有健康的本机服务，跳过启动");
-        } else {
-          match try_start_local_backend(&handle, port) {
-            Some(path) => diag(&format!("shell: 后端启动指令已发出 path={}", path.display())),
-            None => diag("shell: 后端未能启动"),
-          }
+      let worker_handle = handle.clone();
+      thread::spawn(move || match find_main_window(&handle, 200) {
+        Some(window) => {
+          mark("window-found");
+          startup_worker(window, worker_handle, 8011);
         }
-
-        if wait_for_backend_ready(&address, 30) {
-          diag("shell: 后端就绪，收起启动页");
-          inject_with_retry(&window, 5, Duration::from_millis(200), || hide_loading(&window));
-        } else {
-          diag("shell: 后端未就绪，显示兜底横幅");
-          inject_with_retry(&window, 6, Duration::from_millis(240), || {
-            show_backend_fallback(&window);
-          });
-        }
+        None => mark("window-missing"),
       });
       Ok(())
     })
