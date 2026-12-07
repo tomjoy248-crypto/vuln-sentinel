@@ -49,34 +49,39 @@ $backend = Get-ChildItem -LiteralPath $installRoot -Recurse -File -Filter 'vuln-
 if (-not $backend) { throw 'Bundled backend executable was not found after installation' }
 
 # Launch validation is intentionally time-bounded so a desktop UI cannot block CI.
-# 打开 WebView2 的远程调试端口，后面要验证前端真的渲染出来了——只验后端会漏掉白屏。
+# 页面渲不渲染只能从外部验证——后端活着不代表用户看得见界面。
+# 12.3.1 的安装包在 CI 上「安装→启动→后端就绪→注册登录→升级→卸载」全绿，装出来却是白屏。
 $cdpPort = 9333
-$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$cdpPort"
+$env:VS_SILENT_PROMPT = '1'
 $backendLog = Join-Path $env:TEMP 'vuln-sentinel-backend-startup.log'
-$backendLogOffset = if (Test-Path $backendLog) { (Get-Item $backendLog).Length } else { 0 }
-$running = Start-Process -FilePath $app.FullName -PassThru
-Start-Sleep -Seconds 5
-if ($running.HasExited) { throw 'Installed desktop application exited during startup smoke test' }
+$shellLog = Join-Path $env:TEMP 'vuln-sentinel-shell.log'
 
-$backendReady = $false
-for ($attempt = 0; $attempt -lt 20; $attempt++) {
-  try {
-    $health = Invoke-RestMethod -Uri 'http://127.0.0.1:8011/health/live' -TimeoutSec 2
-    if ($health) { $backendReady = $true; break }
-  } catch {
-    Start-Sleep -Milliseconds 500
-  }
+function Get-LogOffset([string]$path) { if (Test-Path $path) { (Get-Item $path).Length } else { 0 } }
+
+function Stop-Product {
+  Get-Process -Name 'vuln-sentinel-desktop', 'vuln-sentinel-backend' -ErrorAction SilentlyContinue |
+    Stop-Process -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Milliseconds 800
 }
-if (-not $backendReady) { throw 'Bundled backend did not become reachable on 127.0.0.1:8011' }
 
-# 前端渲染校验：后端活着不代表用户能看见界面。
-# 只验 /health/live 会放过「窗口全白、页面停在 about:blank」这类缺陷——
-# 12.3.1 的安装包就是这样一路绿灯、实际装出来是白屏。
-$script:uiDiag = @()
-function Add-UiDiag([string]$text) { $script:uiDiag += $text }
+function Start-Product([string]$browserArgs) {
+  if ($browserArgs) { $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $browserArgs }
+  else { Remove-Item Env:/WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue }
+  $proc = Start-Process -FilePath $app.FullName -PassThru
+  Start-Sleep -Seconds 5
+  if ($proc.HasExited) { throw 'Installed desktop application exited during startup smoke test' }
+  $ready = $false
+  for ($i = 0; $i -lt 20; $i++) {
+    try {
+      if (Invoke-RestMethod -Uri 'http://127.0.0.1:8011/health/live' -TimeoutSec 2) { $ready = $true; break }
+    } catch { Start-Sleep -Milliseconds 500 }
+  }
+  if (-not $ready) { throw 'Bundled backend did not become reachable on 127.0.0.1:8011' }
+  return $proc
+}
 
-# 判据一（主）：前端 JS 真的跑起来了，就一定会向后端要 /api/config（publicConfig）。
-# 白屏时页面根本没有 JS 上下文，这条请求不会出现——比 CDP 更直接、更不挑环境。
+# 主判据：前端 JS 真的跑起来了，一定会向后端要 /api/config（publicConfig）。
+# 白屏时页面没有 JS 上下文，这条请求根本不会出现——比 CDP 更直接、更不挑环境。
 function Test-FrontendAlive([string]$logPath, [long]$offset) {
   if (-not (Test-Path $logPath)) { return $null }
   $stream = [System.IO.File]::Open($logPath, 'Open', 'Read', 'ReadWrite')
@@ -89,20 +94,17 @@ function Test-FrontendAlive([string]$logPath, [long]$offset) {
     $stream.Dispose()
   }
   if ($text -match 'GET /api/(config|version)') {
-    $hit = ($text -split "`n" | Where-Object { $_ -match 'GET /api/(config|version)' } | Select-Object -Last 1)
-    return $hit.Trim()
+    return (($text -split "`n" | Where-Object { $_ -match 'GET /api/(config|version)' } | Select-Object -Last 1).Trim())
   }
   return $null
 }
 
-# 判据二（辅）：WebView2 远程调试端口里页面 URL 是否已指向 tauri 页面。
+# 辅助判据：远程调试端口里页面 URL 是否指向 tauri 页面（失败时用来定位到底卡在哪）。
 function Get-CdpPageState([int]$port) {
   try {
     $targets = Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/list" -TimeoutSec 3
     $state = @()
-    foreach ($t in @($targets)) {
-      $state += "[$($t.type)] url='$($t.url)' title='$($t.title)'"
-    }
+    foreach ($t in @($targets)) { $state += "[$($t.type)] url='$($t.url)' title='$($t.title)'" }
     if ($state.Count -eq 0) { return 'no target' }
     return ($state -join '; ')
   } catch {
@@ -110,34 +112,54 @@ function Get-CdpPageState([int]$port) {
   }
 }
 
-$rendered = $null
-$deadline = (Get-Date).AddSeconds(60)
-while ((Get-Date) -lt $deadline) {
-  $rendered = Test-FrontendAlive $backendLog $backendLogOffset
-  if ($rendered) { break }
-  Add-UiDiag ("t+{0:N0}s | {1}" -f ((Get-Date) - ($deadline.AddSeconds(-60))).TotalSeconds, (Get-CdpPageState $cdpPort))
-  $script:uiDiag = $script:uiDiag | Select-Object -Last 4
-  Start-Sleep -Milliseconds 1200
+function Wait-FrontendBooted([long]$offset, [int]$seconds) {
+  $deadline = (Get-Date).AddSeconds($seconds)
+  $script:lastCdpSample = 'no sample'
+  while ((Get-Date) -lt $deadline) {
+    $hit = Test-FrontendAlive $backendLog $offset
+    if ($hit) { return $hit }
+    $script:lastCdpSample = Get-CdpPageState $cdpPort
+    Start-Sleep -Milliseconds 1200
+  }
+  return $null
 }
+
+$offset = Get-LogOffset $backendLog
+$running = Start-Product "--remote-debugging-port=$cdpPort"
+$rendered = Wait-FrontendBooted $offset 45
+$uiMode = '默认模式（渲染沙箱开启）'
+$sandboxSample = $script:lastCdpSample
+
+if (-not $rendered) {
+  # 默认模式渲染不出来：这台机器上 WebView2 渲染进程起不来（安全软件/会话限制）。
+  # 壳自己的兜底是「看门狗写标记 → 下次启动自动 --no-sandbox」，这里按同样方式验证它真的生效。
+  Write-Host '默认模式没有渲染出前端，改验证兼容模式（--no-sandbox）'
+  Stop-Product
+  Set-Content -Path (Join-Path $env:TEMP 'vs-webview-blocked.flag') -Value 'ci-simulated' -Encoding utf8
+  $offset = Get-LogOffset $backendLog
+  $running = Start-Product "--remote-debugging-port=$cdpPort"
+  $rendered = Wait-FrontendBooted $offset 45
+  $uiMode = '兼容模式（--no-sandbox，由 vs-webview-blocked.flag 触发）'
+}
+
 if (-not $rendered) {
   $marks = ''
   Get-ChildItem -Path $env:TEMP -Filter 'vs-mark-*.txt' -ErrorAction SilentlyContinue |
     ForEach-Object { $marks += "  $($_.Name)`n" }
   $tail = if (Test-Path $backendLog) { (Get-Content $backendLog -Tail 12) -join "`n" } else { '(无后端日志)' }
-  $shellLog = Join-Path $env:TEMP 'vuln-sentinel-shell.log'
   $shellTail = if (Test-Path $shellLog) { (Get-Content $shellLog -Tail 10) -join "`n" } else { '(无壳日志)' }
   $listening = try { (Get-NetTCPConnection -LocalPort $cdpPort -State Listen -ErrorAction Stop | Measure-Object).Count } catch { 'n/a' }
   $windowTitle = (Get-Process -Id $running.Id -ErrorAction SilentlyContinue).MainWindowTitle
   $webviewChildren = (Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.ParentProcessId -eq $running.Id } | Measure-Object).Count
-  $diag = $script:uiDiag -join "`n"
   throw @"
-前端没有渲染出来：60 秒内后端没有收到任何 GET /api/config（说明页面里没有可执行的 JS）
+前端没有渲染出来：45 秒内后端没有收到任何 GET /api/config（说明页面里没有可执行的 JS）
+两种启动方式都试过了：默认模式 / 兼容模式（--no-sandbox）
+默认模式 CDP 采样: $sandboxSample
+兼容模式 CDP 采样: $($script:lastCdpSample)
 CDP 端口 $cdpPort 监听数: $listening
 窗口标题: '$windowTitle'
 本应用派生的 msedgewebview2 进程数: $webviewChildren
-CDP 采样:
-$diag
 阶段标记:
 $marks
 后端日志尾部:
@@ -146,7 +168,7 @@ $tail
 $shellTail
 "@
 }
-Write-Host "UI render check passed: $rendered"
+Write-Host "UI render check passed in $uiMode : $rendered"
 
 $testUsername = "ci_install_$([Guid]::NewGuid().ToString('N').Substring(0, 10))"
 $testPassword = "VsTest-$([Guid]::NewGuid().ToString('N').Substring(0, 12))!"

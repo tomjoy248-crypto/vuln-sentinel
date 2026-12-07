@@ -503,6 +503,11 @@ fn apply_webview_compat_mode() -> bool {
 
 /// 原生提示框。webview 卡死时页面本身就用不了，只能借系统对话框把话说清楚。
 fn show_native_alert(text: &str) {
+  // CI 无人值守，弹窗会一直挂着；用环境变量关掉
+  if std::env::var("VS_SILENT_PROMPT").map(|v| v == "1").unwrap_or(false) {
+    diag("shell: VS_SILENT_PROMPT=1，跳过原生提示");
+    return;
+  }
   use windows_sys::Win32::UI::WindowsAndMessaging::{
     MessageBoxW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST,
   };
