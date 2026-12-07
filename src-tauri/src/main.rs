@@ -492,7 +492,7 @@ fn main() {
   };
 
   tauri::Builder::default()
-    .setup(|app| {
+    .setup(move |app| {
       mark("setup-entered");
       let handle = app.handle().clone();
       thread::spawn(move || match find_main_window(&handle, 200) {
