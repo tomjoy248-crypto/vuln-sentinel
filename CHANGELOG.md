@@ -2,6 +2,29 @@
 
 ## [未发布]
 
+### 修复 - 白屏真因定位：WebView2 渲染进程被安全软件拦下，壳加自动兜底与原生提示
+- 上一轮把白屏归到「启动页 eval 语法错误 / sidecar 生命周期」之后，本机仍是白屏。这次把链路切到底层看清楚了：
+  - 全新安装到默认路径（`%LOCALAPPDATA%\Vuln Sentinel`）后：后端正常（`/health/live` → `{"status":"alive"}`、`/api/version` → `12.3.1`），窗口标题正常，但 CDP 里只有一个 `page url=''` 的目标，`Runtime.evaluate` 直接超时——**连 JS 上下文都不存在**；进程树里没有本应用派生的 `msedgewebview2.exe --type=renderer`。
+  - 同一台机器用 `--no-sandbox` 启动，页面 URL 立刻变成 `http://tauri.localhost/`、标题 `Vuln Sentinel 12.3.1`，截图里侧边栏与首页卡片全部正常渲染（白像素占比 89% → 0%）。
+  - 结论：**WebView2 渲染进程沙箱在本机起不来**（火绒 HIPS 拦无签名程序的子进程），不是壳的代码缺陷。这也解释了 `setup` 钩子为什么不执行——webview 创建卡在 `Builder` 阶段，创建不返回，事件循环与 `setup` 都不会发生。
+- 排除的两个猜测：安装目录残留（`D:\vuln-sentinel\_smoke\win-install` 与默认路径两处都复现）、远程调试参数干扰（不带任何 `WEBVIEW2_*` 变量启动同样白屏）。
+- 顺带查清一条历史困惑：NSIS 会记住上次的安装目录（`HKCU\Software\tomjoy248\Vuln Sentinel` 默认值），卸载后不清这个值，重装会原地装回 `D:\vuln-sentinel\_smoke\win-install`——这正是「安装记录一直指向 11.0.15 旧目录」的原因。
+- 壳新增自动兜底（`src-tauri/src/main.rs`）：
+  - 后台看门狗：启动 20 秒仍未进入 `setup`（依据进程内 `SETUP_ENTERED` 原子标志）即判定被拦，写 `%TEMP%\vs-webview-blocked.flag` 并弹**原生** `MessageBoxW` 提示——此时页面用不了，只能借系统对话框把「加白名单」送到用户眼前。
+  - 下次启动检测到该标记，自动在 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 上追加 `--no-sandbox` 走兼容模式；兼容模式仍失败则提示改为「加白名单 / 关拦截」；非兼容模式启动成功会删掉标记，恢复默认沙箱。
+  - 不默认关沙箱：渲染沙箱是纵深防御的一层，不为少数环境牺牲默认安全性。
+  - `Cargo.toml` 增 `Win32_UI_WindowsAndMessaging` feature。
+- 新增 `docs/TROUBLESHOOTING_WHITE_SCREEN.md`：白屏三分法（后端没起 / 渲染进程没起 / 前端 JS 出错）、三分钟判定步骤、本次实测证据、火绒放行路径、常见误判。
+- 新增排查脚本（仅开发用，不进产品运行路径）：`scripts/dev_launch_probe.py`（启动 + 健康 + 阶段标记 + CDP）、`scripts/dev_capture_window.py`（截窗口并统计白/黑像素占比）、`scripts/dev_cdp_probe.py`（手写 WebSocket 的最小 CDP 客户端）、`scripts/dev_webview_matrix.py`（浏览器参数矩阵，直接给 URL 对照）。
+
+### 修复 - CI 只验后端不验前端，白屏可以一路绿灯
+- `scripts/verify_windows_installer.ps1` 新增前端渲染校验：启动时带上 `--remote-debugging-port=9333`，60 秒内必须等到 `url` 以 `http://tauri.localhost` 开头且标题非空的页面目标，否则判红，并打印阶段标记与壳日志尾部。
+- 动机很直接：12.3.1 的安装包在 CI 上「安装 → 启动 → 后端就绪 → 注册登录 → 升级 → 卸载」全绿，装出来却是白屏。后端活着不等于用户看得见界面。
+
+### 修复 - 首页版本号写死 12.0.1 与安装包 12.3.1 对不上
+- `frontend/src/templates.js` 里 hero 区是硬编码 `Version 12.0.1`，装 12.3.1 时界面显示 12.0.1，容易被当成装错包。
+- 改为占位 + 启动后读 `/api/version` 回填（`syncHeroVersion`），后端没起来时保留占位符、不弹错。
+
 ### 新增 - 批量资产清单的前置校验
 - `scripts/real_target_audit.py` 加 `--check-targets`：只发一次普通 GET，去重、补协议、存活探测，把不可达的资产先剔出去，一条检测 payload 都不发。
 - 动机：批量跑几十个授权资产时，最脏的往往不是扫描逻辑而是清单本身——只写域名、同一资产写两遍、资产已下线、https 证书过期。这些进了扫描器就变成一堆「连接失败」，和真 finding 混在一起没法 triage。

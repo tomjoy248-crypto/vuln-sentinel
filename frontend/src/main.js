@@ -343,6 +343,20 @@ function authHeaders() {
   return token ? { 'Authorization': 'Bearer ' + token } : {};
 }
 
+// 首页 hero 区的版本号：模板里不再写死，改读后端 /api/version。
+// 写死过的后果是界面显示 12.0.1、安装包是 12.3.1，给人「装错了」的错觉。
+function syncHeroVersion() {
+  let el = safeGetElement('home-hero-version');
+  if (!el) return;
+  fetch(API_BASE + '/api/version')
+    .then(function(resp) { return resp.ok ? resp.json() : null; })
+    .then(function(data) {
+      let version = data && (data.version || data.data && data.data.version);
+      if (version) el.textContent = 'Version ' + version;
+    })
+    .catch(function() { /* 后端没起来时保留占位符，不弹错 */ });
+}
+
 function authFetch(url, options) {
   options = options || {};
   options.headers = options.headers || {};
@@ -2413,6 +2427,9 @@ runWhenDomReady(function() {
   let skeleton = safeGetElement('skeleton-screen');
   if (skeleton) skeleton.classList.add('hidden');
   setTimeout(function() { if (skeleton) skeleton.style.display = 'none'; }, 350);
+
+  // 首页版本号取后端真实版本，避免模板里写死的版本号和安装包对不上
+  try { syncHeroVersion(); } catch (e) {}
 
   // 扫描深度档位切换 — 通过 .scan-depth-opt 的 click 事件绑定（兼容 iOS + 触屏）
   let depthHints = { quick: '约 1-2 秒 · 仅响应头', standard: '约 3-5 秒 · 推荐', deep: '约 10+ 秒 · 含攻击测试' };

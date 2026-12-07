@@ -49,6 +49,9 @@ $backend = Get-ChildItem -LiteralPath $installRoot -Recurse -File -Filter 'vuln-
 if (-not $backend) { throw 'Bundled backend executable was not found after installation' }
 
 # Launch validation is intentionally time-bounded so a desktop UI cannot block CI.
+# 打开 WebView2 的远程调试端口，后面要验证前端真的渲染出来了——只验后端会漏掉白屏。
+$cdpPort = 9333
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$cdpPort"
 $running = Start-Process -FilePath $app.FullName -PassThru
 Start-Sleep -Seconds 5
 if ($running.HasExited) { throw 'Installed desktop application exited during startup smoke test' }
@@ -63,6 +66,41 @@ for ($attempt = 0; $attempt -lt 20; $attempt++) {
   }
 }
 if (-not $backendReady) { throw 'Bundled backend did not become reachable on 127.0.0.1:8011' }
+
+# 前端渲染校验：后端活着不代表用户能看见界面。
+# 只验 /health/live 会放过「窗口全白、页面停在 about:blank」这类缺陷——
+# 12.3.1 的安装包就是这样一路绿灯、实际装出来是白屏。
+function Wait-WebviewRendered([int]$port, [int]$timeoutSeconds) {
+  $deadline = (Get-Date).AddSeconds($timeoutSeconds)
+  $lastSeen = 'no target'
+  while ((Get-Date) -lt $deadline) {
+    try {
+      $targets = Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/list" -TimeoutSec 3
+      foreach ($t in @($targets)) {
+        if ($t.type -ne 'page') { continue }
+        $lastSeen = "url='$($t.url)' title='$($t.title)'"
+        if ($t.url -match '^https?://tauri\.localhost' -and $t.title) {
+          return $lastSeen
+        }
+      }
+    } catch {
+      $lastSeen = "CDP 不可用: $($_.Exception.Message)"
+    }
+    Start-Sleep -Milliseconds 800
+  }
+  return $null
+}
+
+$rendered = Wait-WebviewRendered $cdpPort 60
+if (-not $rendered) {
+  $marks = ''
+  Get-ChildItem -Path $env:TEMP -Filter 'vs-mark-*.txt' -ErrorAction SilentlyContinue |
+    ForEach-Object { $marks += "  $($_.Name)`n" }
+  $shellLog = Join-Path $env:TEMP 'vuln-sentinel-shell.log'
+  $tail = if (Test-Path $shellLog) { (Get-Content $shellLog -Tail 15) -join "`n" } else { '(无壳日志)' }
+  throw "WebView2 没有渲染出前端页面（最后状态: $lastSeen）`n阶段标记:`n$marks`n壳日志尾部:`n$tail"
+}
+Write-Host "UI render check passed: $rendered"
 
 $testUsername = "ci_install_$([Guid]::NewGuid().ToString('N').Substring(0, 10))"
 $testPassword = "VsTest-$([Guid]::NewGuid().ToString('N').Substring(0, 12))!"
@@ -131,4 +169,5 @@ if (Test-Path -LiteralPath $installRoot) {
   }
 }
 
+Remove-Item Env:\WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS -ErrorAction SilentlyContinue
 Write-Host 'Windows install, launch, upgrade, and uninstall smoke checks passed.'

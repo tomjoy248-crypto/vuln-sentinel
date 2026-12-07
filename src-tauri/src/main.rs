@@ -6,7 +6,9 @@ use std::net::{SocketAddr, TcpStream};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -14,6 +16,16 @@ use tauri::path::BaseDirectory;
 use tauri::Manager;
 
 const BACKEND_EXE: &str = "vuln-sentinel-backend.exe";
+
+/// 上次启动时 WebView2 渲染进程被安全软件拦下的标记文件。
+///
+/// 被拦截时壳会卡在 webview 创建里（事件循环根本没起来，`setup` 不执行），
+/// 既没法注入提示、也没法从进程内恢复；唯一能做的是记住这次失败，
+/// 下次启动时换成兼容模式（见 `apply_webview_compat_mode`）。
+const WEBVIEW_BLOCKED_FLAG: &str = "vs-webview-blocked.flag";
+
+/// setup 是否真的进来了。webview 创建一旦卡住，这个值永远是 false。
+static SETUP_ENTERED: AtomicBool = AtomicBool::new(false);
 
 /// 壳的诊断日志。安装包是 windows 子系统，没有控制台，出问题时唯一能看的通道。
 fn diag_log_path() -> PathBuf {
@@ -462,6 +474,94 @@ fn startup_worker(
   }
 }
 
+fn webview_blocked_flag() -> PathBuf {
+  std::env::temp_dir().join(WEBVIEW_BLOCKED_FLAG)
+}
+
+/// 兼容模式：给 WebView2 关闭渲染进程沙箱。
+///
+/// 只在「上次启动确实被拦过」时才启用。国内安全软件（实测火绒 HIPS）会拦掉
+/// `msedgewebview2.exe --type=renderer` 的创建，表现就是窗口全白、页面停在
+/// `about:blank`、`Runtime.evaluate` 连超时都不返回。加 `--no-sandbox` 后同一台
+/// 机器上页面立刻正常渲染（已实测）。
+///
+/// 不默认开启：渲染沙箱是纵深防御的一层，没必要为大多数正常环境关掉它。
+fn apply_webview_compat_mode() -> bool {
+  if !webview_blocked_flag().exists() {
+    return false;
+  }
+  let existing = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
+  let merged = if existing.contains("--no-sandbox") {
+    existing
+  } else {
+    format!("{} --no-sandbox", existing).trim().to_string()
+  };
+  std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", &merged);
+  diag(&format!("shell: 上次界面被拦截，本次启用兼容模式 args={merged}"));
+  true
+}
+
+/// 原生提示框。webview 卡死时页面本身就用不了，只能借系统对话框把话说清楚。
+fn show_native_alert(text: &str) {
+  use windows_sys::Win32::UI::WindowsAndMessaging::{
+    MessageBoxW, MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST,
+  };
+  let body: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+  let caption: Vec<u16> = "Vuln Sentinel"
+    .encode_utf16()
+    .chain(std::iter::once(0))
+    .collect();
+  // SAFETY: 两个宽字符串都以 NUL 结尾，句柄传空表示无父窗口，调用期间缓冲区有效。
+  unsafe {
+    MessageBoxW(
+      std::ptr::null_mut(),
+      body.as_ptr(),
+      caption.as_ptr(),
+      MB_OK | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND,
+    );
+  }
+}
+
+/// 界面看门狗：`setup` 迟迟不进来，说明 webview 创建被卡住。
+///
+/// 这种情况下应用是「活着但永远白屏」，用户完全无从下手。这里在后台线程等一段
+/// 时间，确认没进 setup 就写标记 + 弹原生提示，下次启动自动走兼容模式。
+fn spawn_webview_watchdog(compat_used: bool) {
+  thread::spawn(move || {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+      if SETUP_ENTERED.load(Ordering::SeqCst) {
+        // setup 正常进来了：非兼容模式启动成功就把历史标记清掉
+        if !compat_used {
+          let _ = std::fs::remove_file(webview_blocked_flag());
+        }
+        return;
+      }
+      thread::sleep(Duration::from_millis(400));
+    }
+    if SETUP_ENTERED.load(Ordering::SeqCst) {
+      return;
+    }
+    let _ = write_line(&webview_blocked_flag(), "webview-create-stalled\n");
+    diag("shell: 20 秒内未进入 setup，判定 WebView2 创建被拦截");
+    if compat_used {
+      show_native_alert(
+        "界面组件仍然启动失败。\n\n\
+         请把本程序加入安全软件白名单（火绒：安全工具 → 信任区 → 添加程序），\n\
+         或先临时关闭 WebView2 相关拦截后重试。\n\n\
+         诊断日志：%TEMP%\\vuln-sentinel-shell.log",
+      );
+    } else {
+      show_native_alert(
+        "界面组件（WebView2）被安全软件拦下了，窗口无法显示内容。\n\n\
+         程序已记录本次失败，下次启动会自动切到兼容模式。\n\
+         更彻底的做法是把本程序加入安全软件白名单（火绒：安全工具 → 信任区 → 添加程序）。\n\n\
+         诊断日志：%TEMP%\\vuln-sentinel-shell.log",
+      );
+    }
+  });
+}
+
 fn main() {
   mark("main-enter");
   match std::env::current_exe() {
@@ -469,6 +569,9 @@ fn main() {
     Err(err) => diag(&format!("shell: 取不到 current_exe：{err}")),
   }
   diag(&format!("shell: temp={}", std::env::temp_dir().display()));
+
+  // webview 创建卡死时进程内没有补救余地，只能靠「上次失败 → 这次换兼容模式」
+  let compat_used = apply_webview_compat_mode();
 
   // 后端是与 UI 解耦的 sidecar，不依赖 Tauri 的任何生命周期钩子。
   // 在进入 Builder 之前就拉起，这样即便 setup 钩子被环境拦截，服务也照常起来。
@@ -491,8 +594,11 @@ fn main() {
     }
   };
 
+  spawn_webview_watchdog(compat_used);
+
   tauri::Builder::default()
     .setup(move |app| {
+      SETUP_ENTERED.store(true, Ordering::SeqCst);
       mark("setup-entered");
       let handle = app.handle().clone();
       thread::spawn(move || match find_main_window(&handle, 200) {
