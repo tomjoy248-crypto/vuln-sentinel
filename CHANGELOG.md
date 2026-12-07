@@ -10,9 +10,11 @@
 - 排除的两个猜测：安装目录残留（`D:\vuln-sentinel\_smoke\win-install` 与默认路径两处都复现）、远程调试参数干扰（不带任何 `WEBVIEW2_*` 变量启动同样白屏）。
 - 顺带查清一条历史困惑：NSIS 会记住上次的安装目录（`HKCU\Software\tomjoy248\Vuln Sentinel` 默认值），卸载后不清这个值，重装会原地装回 `D:\vuln-sentinel\_smoke\win-install`——这正是「安装记录一直指向 11.0.15 旧目录」的原因。
 - 壳新增自动兜底（`src-tauri/src/main.rs`）：
-  - 后台看门狗：启动 20 秒仍未进入 `setup`（依据进程内 `SETUP_ENTERED` 原子标志）即判定被拦，写 `%TEMP%\vs-webview-blocked.flag` 并弹**原生** `MessageBoxW` 提示——此时页面用不了，只能借系统对话框把「加白名单」送到用户眼前。
-  - 下次启动检测到该标记，自动在 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 上追加 `--no-sandbox` 走兼容模式；兼容模式仍失败则提示改为「加白名单 / 关拦截」；非兼容模式启动成功会删掉标记，恢复默认沙箱。
+  - 后台看门狗：启动 20 秒仍未进入 `setup`（依据进程内 `SETUP_ENTERED` 原子标志）即判定被拦，写 `%TEMP%\vs-webview-blocked.flag`，然后**自动以兼容模式重启自身**（新实例带 `--no-sandbox`，旧实例退出）——用户只看到一次自动重启，不用手动再点一次。
+  - 兼容模式下仍失败，才弹**原生** `MessageBoxW` 提示（此时页面用不了，只能借系统对话框把「加白名单」送到用户眼前）。
+  - 下次启动检测到标记直接走兼容模式；兼容模式仍失败则提示改为「加白名单 / 关拦截」；非兼容模式启动成功会删掉标记，恢复默认沙箱。
   - 不默认关沙箱：渲染沙箱是纵深防御的一层，不为少数环境牺牲默认安全性。
+  - 无人值守可用 `VS_SILENT_PROMPT=1` 关弹窗、`VS_DISABLE_RELAUNCH=1` 关自动重启。
   - `Cargo.toml` 增 `Win32_UI_WindowsAndMessaging` feature。
 - 新增 `docs/TROUBLESHOOTING_WHITE_SCREEN.md`：白屏三分法（后端没起 / 渲染进程没起 / 前端 JS 出错）、三分钟判定步骤、本次实测证据、火绒放行路径、常见误判。
 - 新增排查脚本（仅开发用，不进产品运行路径）：`scripts/dev_launch_probe.py`（启动 + 健康 + 阶段标记 + CDP）、`scripts/dev_capture_window.py`（截窗口并统计白/黑像素占比）、`scripts/dev_cdp_probe.py`（手写 WebSocket 的最小 CDP 客户端）、`scripts/dev_webview_matrix.py`（浏览器参数矩阵，直接给 URL 对照）。
