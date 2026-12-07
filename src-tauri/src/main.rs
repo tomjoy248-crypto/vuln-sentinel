@@ -543,9 +543,13 @@ fn relaunch_in_compat_mode() -> bool {
   } else {
     format!("{} --no-sandbox", existing).trim().to_string()
   };
+  // 标准流全部断开：父进程马上要退出，子进程不该继承这几个句柄
   match Command::new(&exe)
     .env("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", &merged)
     .env("VS_COMPAT_RELAUNCH", "1")
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
     .spawn()
   {
     Ok(child) => {
@@ -590,8 +594,9 @@ fn spawn_webview_watchdog(compat_used: bool) {
 
     if !compat_used && !already_relaunched && !relaunch_disabled {
       if relaunch_in_compat_mode() {
-        // 新实例已经起来了，留着这个卡死的壳没有任何意义
-        thread::sleep(Duration::from_millis(800));
+        // 新实例已经起来了，留着这个卡死的壳没有任何意义。
+        // 这里只等一小会儿让日志落地——新实例自己会先等本进程释放 WebView2 用户数据目录。
+        thread::sleep(Duration::from_millis(250));
         std::process::exit(0);
       }
     }
@@ -614,6 +619,26 @@ fn spawn_webview_watchdog(compat_used: bool) {
   });
 }
 
+/// 兼容模式重启的实例，先等上一实例退出。
+///
+/// WebView2 的用户数据目录同一时间只认一个进程：父进程还活着时新实例去建 webview，
+/// 会直接失败（用户数据目录被占用），表现和原来的白屏一模一样——自动重启就白做了。
+/// 父进程 spawn 完之后立刻 exit，所以这里只要让出一点时间给它退干净。
+fn wait_previous_instance_gone() {
+  let relaunched = std::env::var("VS_COMPAT_RELAUNCH")
+    .map(|v| v == "1")
+    .unwrap_or(false);
+  if !relaunched {
+    return;
+  }
+  let ms: u64 = std::env::var("VS_RELAUNCH_DELAY_MS")
+    .ok()
+    .and_then(|v| v.parse().ok())
+    .unwrap_or(2000);
+  diag(&format!("shell: 兼容模式重启实例，先等 {ms} ms 让上一实例释放 WebView2 数据目录"));
+  thread::sleep(Duration::from_millis(ms));
+}
+
 fn main() {
   mark("main-enter");
   match std::env::current_exe() {
@@ -621,6 +646,9 @@ fn main() {
     Err(err) => diag(&format!("shell: 取不到 current_exe：{err}")),
   }
   diag(&format!("shell: temp={}", std::env::temp_dir().display()));
+
+  // 兼容模式重启时，父进程可能还占着 WebView2 的用户数据目录
+  wait_previous_instance_gone();
 
   // webview 创建卡死时进程内没有补救余地，只能靠「上次失败 → 这次换兼容模式」
   let compat_used = apply_webview_compat_mode();
