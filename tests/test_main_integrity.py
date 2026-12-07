@@ -55,17 +55,25 @@ def test_no_duplicate_module_level_definitions():
 
 
 def test_key_detectors_defined_once():
-    """两个曾被重复定义的探测函数，模块级必须只剩一份定义。
+    """两个曾被重复定义的探测函数，全仓库必须只剩一份定义。
 
+    v12.3 把探测函数拆到了 ``app/services/legacy_probes.py``，所以这里改为
+    跨两个模块统计：定义搬走了，但「只能有一份实现」这条约束不变。
     不锁死行号：删掉重复定义后行号必然变动，锁行号会让测试变成负担。
     """
-    tree = _parse_main()
+    targets = ("detect_auth_weaknesses", "detect_unauthorized_access")
     counts: dict[str, int] = {}
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if node.name in ("detect_auth_weaknesses", "detect_unauthorized_access"):
-                counts[node.name] = counts.get(node.name, 0) + 1
-    assert counts == {"detect_auth_weaknesses": 1, "detect_unauthorized_access": 1}, counts
+    for rel in ("main.py", "app/services/legacy_probes.py"):
+        path = os.path.join(ROOT, rel)
+        if not os.path.exists(path):
+            continue
+        with open(path, encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if node.name in targets:
+                    counts[node.name] = counts.get(node.name, 0) + 1
+    assert counts == {name: 1 for name in targets}, counts
 
 
 # ---------------------------------------------------------------------------

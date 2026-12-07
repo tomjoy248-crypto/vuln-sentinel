@@ -15,6 +15,7 @@ import pytest
 
 import main  # noqa: E402
 from app.plugins.rule_engine import MatchConfig  # noqa: E402
+from app.services import legacy_probes  # noqa: E402
 
 FORM_WITH_CSRF = (
     '<html><body><form method="post" action="/login">'
@@ -109,7 +110,9 @@ async def test_antibot_absent_is_info_level(monkeypatch):
             "issues": ["antibot_hint_absent"],
         }
 
-    monkeypatch.setattr(main, "_probe_login_page_security", fake_probe)
+    # 探测函数已迁到 legacy_probes（v12.3），patch 目标要跟着实现走：
+    # 它内部查找的是本模块的全局名，patch main 的副本不会生效。
+    monkeypatch.setattr(legacy_probes, "_probe_login_page_security", fake_probe)
     findings = await main.detect_auth_weaknesses("https://t.test/")
 
     assert len(findings) == 1
@@ -130,7 +133,9 @@ async def test_csrf_missing_stays_high(monkeypatch):
             "issues": ["csrf_token_missing"],
         }
 
-    monkeypatch.setattr(main, "_probe_login_page_security", fake_probe)
+    # 探测函数已迁到 legacy_probes（v12.3），patch 目标要跟着实现走：
+    # 它内部查找的是本模块的全局名，patch main 的副本不会生效。
+    monkeypatch.setattr(legacy_probes, "_probe_login_page_security", fake_probe)
     findings = await main.detect_auth_weaknesses("https://t.test/")
 
     auth = [f for f in findings if f["type"] == "auth_weakness"]
