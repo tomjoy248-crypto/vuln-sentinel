@@ -5,7 +5,7 @@
 > 面向中小团队的安全体检与修复交付工具。真实证据、可复测结果、误报分层，报告可直接交付。
 
 ![CI](https://github.com/tomjoy248-crypto/vuln-sentinel/actions/workflows/ci.yml/badge.svg)
-![版本](https://img.shields.io/badge/版本-12.2.1-blue)
+![版本](https://img.shields.io/badge/版本-12.3.0-blue)
 ![许可证](https://img.shields.io/badge/许可证-MIT-green)
 ![平台](https://img.shields.io/badge/平台-Windows%20%7C%20macOS%20%7C%20Docker-lightgrey)
 [![下载](https://img.shields.io/badge/下载-最新版本-2ea44f)](https://github.com/tomjoy248-crypto/vuln-sentinel/releases/latest)
@@ -45,6 +45,25 @@ AI 功能定位为“规则引擎 + 可选 LLM”：未配置模型时使用本�
 - 不承诺“扫全网、扫全漏洞、零误报”
 - 对 WAF、CDN、软 404、强登录态和复杂业务流，仍可能需要人工复核
 - 当前重点是压误报、保可用、保可复测
+
+### 带外检测（OAST，可选）
+SSRF、盲 XXE、盲命令注入这类问题，响应里往往一点回显都没有。开启 OAST 后，扫描会给每次探测一个专属回连域名，目标只要真的发起了请求，DNS/HTTP 记录就能确证，结论带 `confidence=high`。
+
+默认关闭。开启方式二选一：
+
+```bash
+# 方式 A：用公开 interactsh 实例，无需自建
+export VS_OAST_PROVIDER=interactsh
+export VS_OAST_SERVER=oast.pro
+
+# 方式 B：自建（自有域名 + 泛解析指向该服务器）
+export VS_OAST_PROVIDER=httpjson
+export VS_OAST_DOMAIN=oast.example.com
+export VS_OAST_API=https://oast.example.com
+sudo python scripts/oast_server.py --domain oast.example.com --ip <服务器IP>
+```
+
+不配置时扫描行为与未引入该能力前完全一致：不会变慢，也不会少报——原有判据（云元数据特征、报错回显）照常生效。
 
 ## 适用场景
 - 独立开发者 / 个人站长

@@ -1,5 +1,39 @@
 # 更新日志
 
+## [12.3.0] - 2026-12-07
+
+### 新增 - OAST 带外探测（准确率天花板的那一块）
+- SSRF、盲 XXE、盲命令注入此前只能靠间接证据判定：SSRF 认云元数据特征、盲 XXE 认报错回显、盲 RCE 认「响应变慢」。这三种都有共同缺陷——**响应里没有证据时一律不报**，而这几类漏洞恰恰经常一点回显都没有。
+- 新增 `app/plugins/oast.py`：给每次探测一个只属于它的回连域名，等目标自己来访问。DNS 或 HTTP 记录一出现，就是无法辩驳的证据。
+  - `NullProvider`（默认）：不启用。所有探测退回原有判据，扫描行为与升级前逐字节一致。
+  - `HttpJsonProvider`：自建服务。配自有域名 + 泛解析，`GET {api}/records?domain={fqdn}` 拉记录。
+  - `InteractshProvider`：interactsh 协议，可用公开实例，无需自建（RSA-OAEP + AES-256-GCM 解密）。
+  - 配置全走环境变量：`VS_OAST_PROVIDER` / `VS_OAST_DOMAIN` / `VS_OAST_API` / `VS_OAST_SERVER` / `VS_OAST_WAIT`。
+- 新增 `scripts/oast_server.py`：自建回连服务，一个进程同时收 DNS（UDP 53）与 HTTP 回连，记录按 Host 头归属（反向代理/端口映射场景下真正标识探测的是 Host，不是落地 IP）。
+- **等待只做一次**：注入阶段只登记 probe 不发呆，收网统一放在 `run_plugin_scan` 的 1.9 阶段。否则 20 个入口 × 3 个检测器 × 12 秒 = 十几分钟。
+- 命中按 `probe.token` 归位到具体那一次注入，结论带 `confidence=high`——回连记录不存在「可能是误报」的余地。
+- 新增 `scripts/oast_e2e_check.py`：本地靶场 + 本地记录端点，**不需要真实域名和 DNS** 就能验证「注入 → 回连 → 归位 → finding」全链路。SSRF / 盲 XXE / 盲命令注入三类各跑一遍。
+- 新增 `tests/test_v123_oast.py`（21 个用例）：token 解析六种形态、未启用时不轮询、并发 collect 只轮询一次、三类 payload 构造、三类 finding 字段完整、未知类型不猜结论。
+
+### 修复 - `/.env` 被报两次
+- `SensitivePathDetectorPlugin` 已从注册表下线。它的 13 条探测路径（`.env` / `.git/config` / `config.php` / `*.yml` …）全部落在 `SENSITIVE_CONFIG_SUFFIXES` 里，产出的一律是 `sensitive_config_exposure`——与 `SensitiveConfigExposureDetector` 完全重叠，而后者清单长得多（30+ 条）、判据严格得多（正则而非关键词包含）。同一份 `/.env` 因此被报了两遍。
+- 配置文件覆盖面交由 `SensitiveConfigExposureDetector` 独占；`detect_sensitive_paths_src` 仍保留在 `src_scanner`，`/api/finding/verify-reproduce` 复现该类 finding 不受影响。
+- 检测器总数 53 → 52。
+
+### 重构 - `main.py` 拆分（20203 → 18697 行）
+- 新增 `app/services/legacy_probes.py`（1780 行）：16 个 `detect_*` 探测函数及配套辅助（`_build_test_url` / `_safe_read_body` / 布尔盲注三元组差分 / 时间盲注 / 登录页探测 / OAST 注入器）。
+- `main.py` 末尾用显式 re-export 把公开探测入口放回自己的命名空间，`from main import detect_xxx` 与 `main.detect_xxx` 全部继续可用——`src_scanner` 的委托层、`src_adapter` 的插件适配层、大量测试都不需要改。
+- 与 `main` 的唯一耦合是 `get_httpx_client()`，在 `legacy_probes` 里做成委托函数（延迟导入），保证探测与主流程共用同一个连接池和 TLS 配置。
+- `run_payload_tests` / `fetch_headers` / `get_ssl_info` / `detect_waf` 留在 `main`——前两个是编排与主流程，不适合和探测函数混在一起。
+
+### 新增 - 真实目标批量回归
+- `scripts/real_target_audit.py` 支持 `--targets-file`（一行一个，`#` 注释，与位置参数合并去重，缺 scheme 按 https 补全）。
+- 新增 `--report-md`：输出按检测器分组的 markdown 报告，含总览表、检测器汇总（哪类结论最多，通常是误报高发区）、逐条明细（位置 + 证据）。
+
+### 工程 - 准确率回归进 nightly
+- 新增 `.github/workflows/nightly.yml`：每天 UTC 18:00（北京时间 02:00）跑误报靶场与 OAST 端到端自检，支持手动触发，报告与日志留存 30 天。
+- 放 nightly 而不是每次 push：靶场约 10 分钟，它验证的是「判据有没有退化」，与「这次改动有没有语法错」是两件事。
+
 ## [12.2.1] - 2026-12-07
 
 ### 新增 - 真实目标回归脚本
