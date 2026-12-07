@@ -1,5 +1,15 @@
 # 更新日志
 
+## [未发布]
+
+### 修复 - 检测器注册表不幂等，批量扫描时请求翻倍
+- `DetectorRegistry.register` 原来是无条件 `append`，同名检测器注册几次就入列几份。注册入口有三处（应用启动、`run_plugin_scan`、离线回归脚本），只要有一处没做守卫就会翻倍；而症状只是「慢一点、报得多一点」，从结果上看不出来。
+- 真实触发：`scripts/real_target_audit.py` 把注册写在逐目标的 `scan_target()` 里，两个目标扫下来检测器变成两批——同一个 URL 被请求两次，日志里 `Plugin batch complete: 101 detector(s)`（内置只有 52 个）。
+- 现在按名字替换而不是追加：位置保持不变（报告里的呈现顺序不变），重复注册只留一份。顺带修掉 `real_target_audit` 的逐目标注册。
+- 修复后同一批目标：`101 → 51 detector(s)`，每个 URL 只请求一次，单站耗时 16.7s → 8s 量级，结论不变（仍是每站 1 条 HSTS）。
+- `BaseVulnDetector.supported_depths` 的默认值从 `field(default_factory=...)` 改为字面量：本类不是 dataclass，`field()` 返回的 `Field` 会被当成类属性本身，任何没覆盖它的子类一进 `is_applicable` 就抛 `TypeError: argument of type 'Field' is not iterable`。
+- 新增 `tests/test_v1231_registry_idempotent.py`（4 例）：同名重复注册只留一份、批量重复注册总数不变、替换不打乱顺序、去重后 `run_all` 仍正常。
+
 ## [12.3.0] - 2026-12-07
 
 ### 新增 - OAST 带外探测（准确率天花板的那一块）

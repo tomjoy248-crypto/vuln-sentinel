@@ -196,7 +196,10 @@ async def _run_legacy_active(
 async def scan_target(
     url: str, *, passive: bool, max_endpoints: int, verbose: bool
 ) -> dict[str, Any]:
-    register_builtin_detectors()
+    # 注册只做一次：这个函数是逐目标调用的，之前写在这里，N 个目标就注册 N 遍。
+    # 注册表虽然已改成按名替换，但每次重新实例化检测器仍是浪费。
+    if not DetectorRegistry.list():
+        register_builtin_detectors()
     print(f"\n=== {url} ===")
     records: list[dict[str, Any]] = []
 

@@ -403,7 +403,10 @@ class BaseVulnDetector(ABC):
     # 检测器版本
     version: str = "1.0"
     # 支持的扫描深度（quick / standard / deep）
-    supported_depths: list[str] = field(default_factory=lambda: ["standard", "deep"])
+    # 这里必须用普通字面量，不能用 field(default_factory=...)：本类不是 dataclass，
+    # field() 返回的 Field 对象会成为类属性本身，任何没覆盖它的子类一进
+    # is_applicable 就会 `argument of type 'Field' is not iterable`。
+    supported_depths: list[str] = ["standard", "deep"]
 
     @abstractmethod
     async def detect(self, context: ScanContext) -> list[Finding]:
@@ -437,9 +440,23 @@ class DetectorRegistry:
 
     @classmethod
     def register(cls, detector: BaseVulnDetector) -> None:
-        """注册检测器。"""
+        """注册检测器。同名重复注册时替换旧实例，而不是追加。
+
+        幂等性是刚需：注册入口不止一处（应用启动、run_plugin_scan、
+        离线回归脚本），只要有一个调用方没做守卫，检测器就会被追加两遍，
+        整个扫描的请求数、耗时、finding 数全部翻倍——而且发现不了，
+        因为结果看起来「只是慢了一点、报得多了一点」。
+
+        替换而不是忽略，是为了让热重载/改配置后重新注册能生效。
+        """
         if not detector.name:
             raise ValueError("Detector must have a name")
+        for index, existing in enumerate(cls._detectors):
+            if existing.name == detector.name:
+                cls._detectors[index] = detector
+                cls._enabled[detector.name] = True
+                logger.debug("Detector replaced: %s v%s", detector.name, detector.version)
+                return
         cls._detectors.append(detector)
         cls._enabled[detector.name] = True
         logger.info("Detector registered: %s v%s", detector.name, detector.version)
