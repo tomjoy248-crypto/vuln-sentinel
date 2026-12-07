@@ -12,6 +12,14 @@
     python scripts/real_target_audit.py https://a.com https://b.com --passive
     python scripts/real_target_audit.py https://a.com --max-endpoints 6 --verbose
 
+批量清单：
+    python scripts/real_target_audit.py --targets-file .audit/targets.txt --check-targets
+    python scripts/real_target_audit.py --targets-file .audit/targets.txt --passive \\
+        --out .audit/batch.json --report-md .audit/batch.md
+
+先跑 ``--check-targets`` 摸一遍清单（不发 payload），把不可达的资产剔掉再扫，
+能省掉一大批「连接失败」噪声。
+
 注意：``--passive`` 只跑插件检测器（不发注入类 payload），适合先摸一遍；
 不加则额外跑页面发现 + SQLi/XSS/SSRF/开放重定向/目录穿越/SSTI 等主动探测。
 """
@@ -23,6 +31,7 @@ import asyncio
 import json
 import sys
 import time
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -328,6 +337,82 @@ def load_targets(cli_urls: list[str], targets_file: str) -> list[str]:
     return out
 
 
+@asynccontextmanager
+async def _audit_client(client: httpx.AsyncClient | None, timeout: float):
+    """复用外部传入的 client（测试用），否则自建一个宽松的。
+
+    清单校验不追求严格性：证书过期、跳转、自签都要能看，所以关掉 verify、
+    打开 follow_redirects，用和扫描一致的 UA。
+    """
+    if client is not None:
+        yield client
+        return
+    async with httpx.AsyncClient(
+        timeout=timeout, follow_redirects=True, verify=False, headers={"User-Agent": UA}
+    ) as new_client:
+        yield new_client
+
+
+async def check_targets(
+    targets: list[str],
+    timeout: float = 10.0,
+    client: httpx.AsyncClient | None = None,
+) -> int:
+    """只校验清单可用性，不发任何 payload。
+
+    批量清单最容易出问题的地方不是扫描逻辑，而是清单本身：域名写重了、
+    只写了域名没写协议、资产已经下线、http 能通但 https 挂掉、证书过期……
+    这些在真跑扫描时表现为一堆「连接失败」，混在 finding 里很难分辨。
+    先把清单摸一遍，把不可达的剔出去，扫描结果的噪声会少一大截。
+    """
+    print(f"校验 {len(targets)} 个目标（只发 GET，不跑检测器）\n")
+    header = f"{'状态':<10}{'码':<5}{'耗时':<8}{'目标'}"
+    print(header)
+    print("-" * 78)
+
+    reachable: list[str] = []
+    problems: list[str] = []
+    async with _audit_client(client, timeout) as client:
+        for url in targets:
+            t0 = time.monotonic()
+            try:
+                resp = await client.get(url)
+                cost = time.monotonic() - t0
+                code = resp.status_code
+                note = "OK"
+                if resp.url and str(resp.url).rstrip("/") != url.rstrip("/"):
+                    note = f"→ {resp.url}"
+                if 200 <= code < 400:
+                    reachable.append(url)
+                else:
+                    problems.append(f"{url}（HTTP {code}）")
+                print(f"{note[:9]:<10}{code:<5}{cost:>6.2f}s {url}")
+            except httpx.ConnectTimeout:
+                print(f"{'超时':<10}{'-':<5}{timeout:>6.1f}s {url}")
+                problems.append(f"{url}（连接超时）")
+            except httpx.ConnectError as exc:
+                msg = str(exc)
+                kind = "DNS失败" if "Name or service" in msg or "resolve" in msg.lower() else "连接失败"
+                print(f"{kind:<10}{'-':<5}{'':<7} {url}")
+                problems.append(f"{url}（{kind}）")
+            except Exception as exc:  # noqa: BLE001 - 校验阶段不区分异常类型，如实打印
+                print(f"{'异常':<10}{'-':<5}{'':<7} {url} :: {type(exc).__name__}")
+                problems.append(f"{url}（{type(exc).__name__}）")
+
+    print("-" * 78)
+    print(f"可访问 {len(reachable)} / {len(targets)}")
+    if problems:
+        print("\n需要人工确认的目标：")
+        for p in problems:
+            print(f"  - {p}")
+        print("\n注意：360/腾讯云这类带 WAF 的站点，HEAD/GET 可能被拦成 403 或空 200，")
+        print("      403 不代表资产不可用，只说明裸请求被挡——这种情况照常纳入扫描范围即可。")
+    with_https = sum(1 for u in targets if u.startswith("https://"))
+    if with_https != len(targets):
+        print(f"\n有 {len(targets) - with_https} 个目标不是 https，已按清单原样保留。")
+    return 0 if reachable else 1
+
+
 def write_markdown(results: list[dict[str, Any]], path: Path, args: Any) -> None:
     """输出可 triage 的 markdown 报告：按检测器分组，逐条列出证据。"""
     total = sum(len(r.get("findings") or []) for r in results)
@@ -409,6 +494,8 @@ async def main_async(args: argparse.Namespace) -> int:
     if not targets:
         print("没有可扫描的目标")
         return 2
+    if args.check_targets:
+        return await check_targets(targets)
     print(f"目标 {len(targets)} 个，模式={'被动' if args.passive else '全量'}")
     print("仅限你已获授权的资产。\n")
 
@@ -451,6 +538,11 @@ def main() -> int:
         help="资产清单文件，一行一个 URL，# 开头为注释；与位置参数合并去重",
     )
     parser.add_argument("--passive", action="store_true", help="只跑插件检测器，不发主动 payload")
+    parser.add_argument(
+        "--check-targets",
+        action="store_true",
+        help="只校验清单（去重/补协议/存活探测），一条 payload 都不发",
+    )
     parser.add_argument("--max-endpoints", type=int, default=4, help="页面发现的最大页数")
     parser.add_argument("--out", default="", help="结果 JSON 落盘路径")
     parser.add_argument(
