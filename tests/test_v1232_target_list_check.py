@@ -167,8 +167,81 @@ def test_pad_counts_cjk_as_two_columns():
 
     assert audit._display_width("状态") == 4
     assert audit._display_width("OK") == 2
-    assert audit._display_width("→") == 1 or audit._display_width("→") == 2  # 依终端而定
+    assert audit._display_width("→") in (1, 2)  # 依终端而定
     assert audit._pad("状态", 10) == "状态" + " " * 6
     assert audit._pad("OK", 4) == "OK  "
     assert audit._pad("超长文本内容", 4) == "超长文本内容"  # 不截断，只补不剪
+
+
+def test_load_targets_strips_inline_comment(tmp_path):
+    """未通过清单落盘后是「# url  # 原因」，去掉行首 # 要能直接扫。"""
+
+    listing = tmp_path / "recovered.txt"
+    listing.write_text(
+        "# https://dead.example.com  # 连接失败\n"
+        "https://live.example.com  # HTTP 403\n",
+        encoding="utf-8",
+    )
+    assert audit.load_targets([], str(listing)) == ["https://live.example.com"]
+
+
+def test_load_targets_keeps_fragment_url(tmp_path):
+    """单个 # 是 URL 片段，不能当注释切掉。"""
+
+    listing = tmp_path / "frag.txt"
+    listing.write_text("https://a.example.com/#/login\n", encoding="utf-8")
+    assert audit.load_targets([], str(listing)) == ["https://a.example.com/#/login"]
+
+
+# --------------------------------------------------------------------------- #
+# 校验结果落盘：能直接喂回 --targets-file
+# --------------------------------------------------------------------------- #
+
+
+def test_write_reachable_keeps_only_reachable(tmp_path):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "dead" in request.url.host:
+            raise httpx.ConnectError("Name or service not known", request=request)
+        return httpx.Response(200, text="ok")
+
+    reach = tmp_path / "reach.txt"
+    broken = tmp_path / "broken.txt"
+    asyncio.run(
+        audit.check_targets(
+            ["https://live.example.com", "https://dead.example.com"],
+            client=_client(handler),
+            reachable_out=reach,
+            unreachable_out=broken,
+        )
+    )
+
+    lines = [ln for ln in reach.read_text(encoding="utf-8").splitlines() if ln and not ln.startswith("#")]
+    assert lines == ["https://live.example.com"]
+
+    broken_lines = broken.read_text(encoding="utf-8").splitlines()
+    body = [ln for ln in broken_lines if ln.strip() and not ln.startswith("# 校验")]
+    # 未通过的目标整行注释掉：格式仍合法，直接喂回去也不会误扫
+    assert all(ln.startswith("#") for ln in body)
+    assert any("https://dead.example.com" in ln and "DNS失败" in ln for ln in body)
+
+
+def test_written_reachable_list_roundtrips_through_loader(tmp_path, monkeypatch):
+    """落盘的清单必须能被 load_targets 原样读回，否则「落盘」这一步没意义。"""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="ok")
+
+    reach = tmp_path / "reach.txt"
+    asyncio.run(
+        audit.check_targets(
+            ["https://a.example.com", "https://b.example.com"],
+            client=_client(handler),
+            reachable_out=reach,
+        )
+    )
+    assert audit.load_targets([], str(reach)) == [
+        "https://a.example.com",
+        "https://b.example.com",
+    ]
+
 

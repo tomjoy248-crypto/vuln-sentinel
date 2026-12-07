@@ -1,17 +1,19 @@
 # 已确认授权的资产清单（真实目标误报回归）
 #
-# 用法：
-#   1) 复制本文件为 targets.txt，把 35 条授权资产粘进去，一行一个
-#   2) 先校验清单（一条 payload 都不发）：
-#        python scripts/real_target_audit.py --targets-file .audit/targets.txt --check-targets
-#   3) 确认可达后正式跑：
-#        python scripts/real_target_audit.py --targets-file .audit/targets.txt --passive \
+# 用法（完整说明见 docs/BATCH_TARGET_AUDIT.md）：
+#   1) 复制本文件为 targets.txt，把授权资产填进去，一行一个
+#   2) 先校验清单，可达的单独落盘（一条 payload 都不发）：
+#        python scripts/real_target_audit.py --targets-file .audit/targets.txt --check-targets \
+#            --write-reachable .audit/reachable.txt --write-unreachable .audit/broken.txt
+#   3) 拿落盘的清单正式跑：
+#        python scripts/real_target_audit.py --targets-file .audit/reachable.txt --passive \
 #            --out .audit/batch.json --report-md .audit/batch.md
 #
 # 规则：
 #   - 一行一个，# 开头为注释，空行忽略
 #   - 不写协议按 https 补全；http 站点请显式写 http://
 #   - 重复项自动去重（完全相同的 URL 只扫一次）
+#   - 行内注释用「两个空格 + #」，例如：https://a.example.com  # 备机
 #   - 只放你**已获书面授权**的资产，别放占位域名
 #
 # 示例（下面都是占位，换成你自己的）：

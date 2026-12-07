@@ -14,11 +14,14 @@
 
 批量清单：
     python scripts/real_target_audit.py --targets-file .audit/targets.txt --check-targets
+    python scripts/real_target_audit.py --targets-file .audit/targets.txt --check-targets \\
+        --write-reachable .audit/reachable.txt --write-unreachable .audit/broken.txt
     python scripts/real_target_audit.py --targets-file .audit/targets.txt --passive \\
         --out .audit/batch.json --report-md .audit/batch.md
 
 先跑 ``--check-targets`` 摸一遍清单（不发 payload），把不可达的资产剔掉再扫，
-能省掉一大批「连接失败」噪声。
+能省掉一大批「连接失败」噪声。加 ``--write-reachable`` 会把可达目标另存成
+可直接喂给 ``--targets-file`` 的清单，不用手改。
 
 注意：``--passive`` 只跑插件检测器（不发注入类 payload），适合先摸一遍；
 不加则额外跑页面发现 + SQLi/XSS/SSRF/开放重定向/目录穿越/SSTI 等主动探测。
@@ -321,6 +324,12 @@ def load_targets(cli_urls: list[str], targets_file: str) -> list[str]:
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
+            # 行内注释：两个空格 + #。``--write-unreachable`` 落盘的就是这种格式，
+            # 人工确认后去掉行首的 # 即可恢复扫描，行尾原因不用删。
+            if "  #" in line:
+                line = line.split("  #", 1)[0].strip()
+            if not line:
+                continue
             raw.append(line)
 
     seen: set[str] = set()
@@ -370,6 +379,8 @@ async def check_targets(
     targets: list[str],
     timeout: float = 10.0,
     client: httpx.AsyncClient | None = None,
+    reachable_out: Path | None = None,
+    unreachable_out: Path | None = None,
 ) -> int:
     """只校验清单可用性，不发任何 payload。
 
@@ -377,13 +388,16 @@ async def check_targets(
     只写了域名没写协议、资产已经下线、http 能通但 https 挂掉、证书过期……
     这些在真跑扫描时表现为一堆「连接失败」，混在 finding 里很难分辨。
     先把清单摸一遍，把不可达的剔出去，扫描结果的噪声会少一大截。
+
+    ``reachable_out`` / ``unreachable_out`` 给路径就顺手落盘，格式与输入清单一致
+    （可直接喂给 ``--targets-file``），省掉手改清单这一步。
     """
     print(f"校验 {len(targets)} 个目标（只发 GET，不跑检测器）\n")
     print(_pad("状态", 10) + _pad("码", 5) + _pad("耗时", 8) + "目标")
     print("-" * 78)
 
     reachable: list[str] = []
-    problems: list[str] = []
+    problems: list[tuple[str, str]] = []  # (url, 原因)
     async with _audit_client(client, timeout) as client:
         for url in targets:
             t0 = time.monotonic()
@@ -398,32 +412,61 @@ async def check_targets(
                 if ok:
                     reachable.append(url)
                 else:
-                    problems.append(f"{url}（HTTP {code}）")
+                    problems.append((url, f"HTTP {code}"))
                 print(_pad("OK" if ok else "非2xx", 10) + _pad(str(code), 5) + _pad(f"{cost:.2f}s", 8) + url + redirect)
             except httpx.ConnectTimeout:
                 print(_pad("超时", 10) + _pad("-", 5) + _pad(f"{timeout:.1f}s", 8) + url)
-                problems.append(f"{url}（连接超时）")
+                problems.append((url, "连接超时"))
             except httpx.ConnectError as exc:
                 msg = str(exc)
                 kind = "DNS失败" if "Name or service" in msg or "resolve" in msg.lower() else "连接失败"
                 print(_pad(kind, 10) + _pad("-", 5) + _pad("", 8) + url)
-                problems.append(f"{url}（{kind}）")
+                problems.append((url, kind))
             except Exception as exc:  # noqa: BLE001 - 校验阶段不区分异常类型，如实打印
                 print(_pad("异常", 10) + _pad("-", 5) + _pad("", 8) + f"{url} :: {type(exc).__name__}")
-                problems.append(f"{url}（{type(exc).__name__}）")
+                problems.append((url, type(exc).__name__))
 
     print("-" * 78)
     print(f"可访问 {len(reachable)} / {len(targets)}")
     if problems:
         print("\n需要人工确认的目标：")
-        for p in problems:
-            print(f"  - {p}")
+        for url, reason in problems:
+            print(f"  - {url}（{reason}）")
         print("\n注意：360/腾讯云这类带 WAF 的站点，HEAD/GET 可能被拦成 403 或空 200，")
         print("      403 不代表资产不可用，只说明裸请求被挡——这种情况照常纳入扫描范围即可。")
     with_https = sum(1 for u in targets if u.startswith("https://"))
     if with_https != len(targets):
         print(f"\n有 {len(targets) - with_https} 个目标不是 https，已按清单原样保留。")
+
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    if reachable_out is not None:
+        _write_target_list(
+            reachable_out,
+            reachable,
+            [
+                f"# 校验通过的资产清单（{stamp} 生成）",
+                f"# 来源目标数 {len(targets)}，可访问 {len(reachable)}",
+                "# 可直接作为 --targets-file 使用",
+            ],
+        )
+        print(f"\n可达清单已写入 {reachable_out}（{len(reachable)} 条）")
+    if unreachable_out is not None:
+        _write_target_list(
+            unreachable_out,
+            [f"# {u}  # {r}" for u, r in problems],
+            [
+                f"# 校验未通过的资产清单（{stamp} 生成）",
+                "# 每行末尾是失败原因；人工确认后去掉行首的 # 即可恢复扫描",
+            ],
+        )
+        print(f"未通过清单已写入 {unreachable_out}（{len(problems)} 条）")
     return 0 if reachable else 1
+
+
+def _write_target_list(path: Path, items: list[str], header: list[str]) -> None:
+    """按 --targets-file 的格式落盘，输出能原样喂回去。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join([*header, "", *items, ""]), encoding="utf-8")
 
 
 def write_markdown(results: list[dict[str, Any]], path: Path, args: Any) -> None:
@@ -508,7 +551,12 @@ async def main_async(args: argparse.Namespace) -> int:
         print("没有可扫描的目标")
         return 2
     if args.check_targets:
-        return await check_targets(targets)
+        return await check_targets(
+            targets,
+            timeout=args.check_timeout,
+            reachable_out=Path(args.write_reachable) if args.write_reachable else None,
+            unreachable_out=Path(args.write_unreachable) if args.write_unreachable else None,
+        )
     print(f"目标 {len(targets)} 个，模式={'被动' if args.passive else '全量'}")
     print("仅限你已获授权的资产。\n")
 
@@ -556,6 +604,22 @@ def main() -> int:
         action="store_true",
         help="只校验清单（去重/补协议/存活探测），一条 payload 都不发",
     )
+    parser.add_argument(
+        "--check-timeout",
+        type=float,
+        default=10.0,
+        help="--check-targets 的单目标超时秒数，默认 10",
+    )
+    parser.add_argument(
+        "--write-reachable",
+        default="",
+        help="--check-targets 把可达目标另存为清单文件（格式同 --targets-file）",
+    )
+    parser.add_argument(
+        "--write-unreachable",
+        default="",
+        help="--check-targets 把未通过的目标另存，行尾带失败原因",
+    )
     parser.add_argument("--max-endpoints", type=int, default=4, help="页面发现的最大页数")
     parser.add_argument("--out", default="", help="结果 JSON 落盘路径")
     parser.add_argument(
@@ -567,6 +631,8 @@ def main() -> int:
     args = parser.parse_args()
     if not args.urls and not args.targets_file:
         parser.error("至少给一个 URL 或用 --targets-file 指定清单")
+    if (args.write_reachable or args.write_unreachable) and not args.check_targets:
+        parser.error("--write-reachable / --write-unreachable 只配合 --check-targets 使用")
     return asyncio.run(main_async(args))
 
 
