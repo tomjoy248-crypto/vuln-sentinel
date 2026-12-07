@@ -6,6 +6,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -254,15 +255,6 @@ fn try_start_local_backend(app: &tauri::AppHandle, port: u16) -> Option<PathBuf>
   }
 }
 
-/// 本地端口探测必须有超时。`TcpStream::connect` 在目标端口无人监听时
-/// 会等系统 connect 超时，遇到防火墙静默丢包能干等到十几秒，把 setup 卡死。
-fn port_is_open(addr: &str) -> bool {
-  match addr.parse::<SocketAddr>() {
-    Ok(socket) => TcpStream::connect_timeout(&socket, Duration::from_millis(600)).is_ok(),
-    Err(_) => false,
-  }
-}
-
 /// 「端口能连上」不等于「后端真的在跑」。
 ///
 /// 本机装了代理/安全过滤驱动时，连一个没人监听的本地端口也可能被接住并返回成功，
@@ -293,11 +285,25 @@ fn backend_is_alive(addr: &str) -> bool {
   }
 }
 
+/// 带硬上限的健康检查。
+///
+/// 本机装了 HIPS/代理时，连本地端口可能既不回 RST 也不完成握手，阻塞式探测会把
+/// 调用线程卡住（实测 `connect_timeout` 都会超出预期）。放独立线程 + 通道超时，
+/// 保证不管底层网络多诡异，判断都能在限定时间内给出结果。
+fn backend_alive_with_deadline(addr: &str, budget: Duration) -> bool {
+  let (tx, rx) = mpsc::channel();
+  let target = addr.to_string();
+  thread::spawn(move || {
+    let _ = tx.send(backend_is_alive(&target));
+  });
+  rx.recv_timeout(budget).unwrap_or(false)
+}
+
 /// 按墙上时间等待，不用迭代次数当时间——每次探测本身的耗时是不确定的。
 fn wait_for_backend_ready(addr: &str, timeout_seconds: u64) -> bool {
   let deadline = Instant::now() + Duration::from_secs(timeout_seconds);
   while Instant::now() < deadline {
-    if backend_is_alive(addr) {
+    if backend_alive_with_deadline(addr, Duration::from_secs(3)) {
       return true;
     }
     thread::sleep(Duration::from_millis(300));
@@ -334,10 +340,9 @@ fn hide_loading(window: &tauri::WebviewWindow) {
   );
 }
 
-fn show_backend_fallback(window: &tauri::WebviewWindow, backend_hint: &str) {
+fn show_backend_fallback(window: &tauri::WebviewWindow) {
   let banner_text = format!(
-    "本地服务暂未启动，界面已打开。请检查防火墙、安装包完整性或重新启动安装包。后端路径：{}。诊断日志：{}",
-    backend_hint,
+    "本地服务暂未启动，界面已打开。请检查防火墙、安全软件拦截或安装包完整性后重试。诊断日志：{}",
     diag_log_path().display()
   );
   let escaped = escape_js_text(&banner_text);
@@ -376,44 +381,46 @@ fn main() {
 
   tauri::Builder::default()
     .setup(|app| {
-      let port = 8011;
+      // setup 里第一行就落盘：主线程一旦卡住，这里能看出到底卡在哪一步
+      diag("shell: 进入 setup");
+      let port: u16 = 8011;
       let address = format!("127.0.0.1:{}", port);
-      // connect 成功不代表后端在跑（本机代理/安全驱动会接住本地端口），两个都记下来
-      let port_open = port_is_open(&address);
-      let alive = port_open && backend_is_alive(&address);
-      diag(&format!("shell: 端口 {port} connect={port_open} health={alive}"));
 
-      let backend_path = if alive {
-        diag("shell: 已有健康的本机服务，跳过启动");
-        None
-      } else {
-        try_start_local_backend(&app.handle().clone(), port)
+      let window = match app.get_webview_window("main") {
+        Some(window) => window,
+        None => {
+          diag("shell: 没有找到 main 窗口");
+          return Ok(());
+        }
       };
 
-      if let Some(window) = app.get_webview_window("main") {
-        thread::spawn(move || {
-          // 前 2 秒页面可能还在加载，多打几轮保证启动页真的出现
-          inject_with_retry(&window, 8, Duration::from_millis(250), || {
-            show_loading(&window, "正在启动本地安全体检服务，请稍候。");
-          });
-
-          if wait_for_backend_ready(&address, 30) {
-            diag("shell: 后端就绪，收起启动页");
-            inject_with_retry(&window, 5, Duration::from_millis(200), || hide_loading(&window));
-          } else {
-            let hint = backend_path
-              .as_ref()
-              .map(|path| path.display().to_string())
-              .unwrap_or_else(|| "未找到后端可执行文件".to_string());
-            diag(&format!("shell: 后端未就绪，hint={hint}"));
-            inject_with_retry(&window, 6, Duration::from_millis(240), || {
-              show_backend_fallback(&window, &hint);
-            });
-          }
+      let handle = app.handle().clone();
+      thread::spawn(move || {
+        // 前 2 秒页面可能还在加载，多打几轮保证启动页真的出现
+        inject_with_retry(&window, 8, Duration::from_millis(250), || {
+          show_loading(&window, "正在启动本地安全体检服务，请稍候。");
         });
-      } else {
-        diag("shell: 没有找到 main 窗口");
-      }
+
+        // 探测放到后台并限时：本机网络栈异常时绝不能让主线程或这个线程被拖死
+        if backend_alive_with_deadline(&address, Duration::from_secs(3)) {
+          diag("shell: 已有健康的本机服务，跳过启动");
+        } else {
+          match try_start_local_backend(&handle, port) {
+            Some(path) => diag(&format!("shell: 后端启动指令已发出 path={}", path.display())),
+            None => diag("shell: 后端未能启动"),
+          }
+        }
+
+        if wait_for_backend_ready(&address, 30) {
+          diag("shell: 后端就绪，收起启动页");
+          inject_with_retry(&window, 5, Duration::from_millis(200), || hide_loading(&window));
+        } else {
+          diag("shell: 后端未就绪，显示兜底横幅");
+          inject_with_retry(&window, 6, Duration::from_millis(240), || {
+            show_backend_fallback(&window);
+          });
+        }
+      });
       Ok(())
     })
     .run(tauri::generate_context!())
