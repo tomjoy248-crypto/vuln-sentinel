@@ -1,42 +1,133 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::fs::OpenOptions;
-use std::net::TcpStream;
-use std::process::Stdio;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tauri::path::BaseDirectory;
 use tauri::Manager;
 
-fn candidate_backend_paths(app: &tauri::AppHandle) -> Vec<PathBuf> {
-  let mut candidates = vec![
-    app.path().resolve("vuln-sentinel-backend.exe", BaseDirectory::Resource),
-    app.path().resolve("backend-dist/vuln-sentinel-backend.exe", BaseDirectory::Resource),
-    app.path().resolve("backend/vuln-sentinel-backend.exe", BaseDirectory::Resource),
-  ];
+const BACKEND_EXE: &str = "vuln-sentinel-backend.exe";
 
-  if let Ok(resource_dir) = app.path().resource_dir() {
-    candidates.push(Ok(resource_dir.join("vuln-sentinel-backend.exe")));
-    candidates.push(Ok(resource_dir.join("backend-dist").join("vuln-sentinel-backend.exe")));
-    candidates.push(Ok(resource_dir.join("resources").join("backend-dist").join("vuln-sentinel-backend.exe")));
+/// 壳的诊断日志。安装包是 windows 子系统，没有控制台，出问题时唯一能看的通道。
+fn diag_log_path() -> PathBuf {
+  std::env::temp_dir().join("vuln-sentinel-shell.log")
+}
+
+fn backend_log_path() -> PathBuf {
+  std::env::temp_dir().join("vuln-sentinel-backend-startup.log")
+}
+
+fn diag(message: &str) {
+  let stamp = SystemTime::now()
+    .duration_since(UNIX_EPOCH)
+    .map(|d| d.as_millis())
+    .unwrap_or(0);
+  let line = format!("[{stamp}] {message}\n");
+  for candidate in diag_paths() {
+    if write_line(&candidate, &line) {
+      return;
+    }
+  }
+  // 不能用 print!：windows 子系统下 stdout 无效，print! 失败会 panic
+  let _ = std::io::stdout().write_all(line.as_bytes());
+}
+
+/// 三个落点依次尝试：临时目录 → 应用数据目录 → 安装目录。
+///
+/// 安全软件（火绒这类 HIPS）会拦截无签名新装程序的文件写入与子进程创建，
+/// 只写一个位置的话，出问题时连「到底走到哪一步」都拿不到。
+fn diag_paths() -> Vec<PathBuf> {
+  let mut paths = vec![diag_log_path()];
+  if let Some(base) = std::env::var_os("LOCALAPPDATA") {
+    paths.push(
+      PathBuf::from(base)
+        .join("com.tomjoy248.vulnsentinel")
+        .join("vuln-sentinel-shell.log"),
+    );
+  }
+  if let Ok(exe) = std::env::current_exe() {
+    if let Some(dir) = exe.parent() {
+      paths.push(dir.join("vuln-sentinel-shell.log"));
+    }
+  }
+  paths
+}
+
+fn write_line(path: &Path, line: &str) -> bool {
+  if let Some(parent) = path.parent() {
+    let _ = std::fs::create_dir_all(parent);
+  }
+  match OpenOptions::new().create(true).append(true).open(path) {
+    Ok(mut file) => file.write_all(line.as_bytes()).is_ok(),
+    Err(_) => false,
+  }
+}
+
+fn push_candidate(candidates: &mut Vec<(PathBuf, String)>, path: PathBuf, source: &str) {
+  candidates.push((path, source.to_string()));
+}
+
+/// 后端可执行文件的候选位置。
+///
+/// `bundle.resources` 里写的是 `../runtime/backend-dist/vuln-sentinel-backend.exe`，
+/// Tauri 打包时会把 `..` 映射成 `_up_`，所以装完之后真实落点是
+/// `<安装目录>/_up_/runtime/backend-dist/vuln-sentinel-backend.exe`。
+/// 早期版本只列了 `backend-dist/`，正好错过这个目录，只能靠递归查找碰运气。
+fn candidate_backend_paths(app: &tauri::AppHandle) -> Vec<(PathBuf, String)> {
+  let mut candidates: Vec<(PathBuf, String)> = Vec::new();
+
+  let relatives: [(String, &str); 7] = [
+    (BACKEND_EXE.to_string(), "resource:/"),
+    (format!("backend-dist/{BACKEND_EXE}"), "resource:/backend-dist"),
+    (format!("backend/{BACKEND_EXE}"), "resource:/backend"),
+    (format!("resources/backend-dist/{BACKEND_EXE}"), "resource:/resources/backend-dist"),
+    (format!("_up_/runtime/backend-dist/{BACKEND_EXE}"), "resource:/_up_/runtime/backend-dist"),
+    (format!("_up_/runtime/{BACKEND_EXE}"), "resource:/_up_/runtime"),
+    (format!("runtime/backend-dist/{BACKEND_EXE}"), "resource:/runtime/backend-dist"),
+  ];
+  for (relative, label) in relatives {
+    if let Ok(path) = app.path().resolve(relative.as_str(), BaseDirectory::Resource) {
+      push_candidate(&mut candidates, path, label);
+    }
+  }
+
+  if let Ok(dir) = app.path().resource_dir() {
+    push_candidate(&mut candidates, dir.join(BACKEND_EXE), "resdir:/");
+    push_candidate(
+      &mut candidates,
+      dir.join("backend-dist").join(BACKEND_EXE),
+      "resdir:/backend-dist",
+    );
+    push_candidate(
+      &mut candidates,
+      dir.join("_up_").join("runtime").join("backend-dist").join(BACKEND_EXE),
+      "resdir:/_up_/runtime/backend-dist",
+    );
   }
 
   if let Ok(exe) = std::env::current_exe() {
     if let Some(dir) = exe.parent() {
-      candidates.push(Ok(dir.join("vuln-sentinel-backend.exe")));
-      candidates.push(Ok(dir.join("backend-dist").join("vuln-sentinel-backend.exe")));
+      push_candidate(&mut candidates, dir.join(BACKEND_EXE), "exedir:/");
+      push_candidate(
+        &mut candidates,
+        dir.join("backend-dist").join(BACKEND_EXE),
+        "exedir:/backend-dist",
+      );
+      push_candidate(
+        &mut candidates,
+        dir.join("_up_").join("runtime").join("backend-dist").join(BACKEND_EXE),
+        "exedir:/_up_/runtime/backend-dist",
+      );
     }
   }
 
   candidates
-    .into_iter()
-    .filter_map(Result::ok)
-    .filter(|path| Path::new(path).exists())
-    .collect()
 }
 
 fn walk_for_backend(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
@@ -53,26 +144,87 @@ fn walk_for_backend(dir: &Path, depth: usize, found: &mut Vec<PathBuf>) {
       walk_for_backend(&path, depth - 1, found);
     } else if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
       let lower = name.to_ascii_lowercase();
-      if lower == "vuln-sentinel-backend.exe" || lower.starts_with("vuln-sentinel-backend") && lower.ends_with(".exe") {
+      if lower == BACKEND_EXE || (lower.starts_with("vuln-sentinel-backend") && lower.ends_with(".exe")) {
         found.push(path);
       }
     }
   }
 }
 
-fn try_start_local_backend(app: &tauri::AppHandle, port: u16) -> Option<PathBuf> {
-  let mut found = candidate_backend_paths(app);
-  if found.is_empty() {
-    if let Ok(exe) = std::env::current_exe() {
-      if let Some(dir) = exe.parent() {
-        walk_for_backend(dir, 4, &mut found);
+/// 找不到后端时把安装目录结构写进日志，省掉「靠猜目录布局」的来回。
+fn snapshot_dir(dir: &Path, depth: usize) -> Vec<String> {
+  let mut out: Vec<String> = Vec::new();
+  let mut stack: Vec<(PathBuf, usize)> = vec![(dir.to_path_buf(), depth)];
+  while let Some((current, left)) = stack.pop() {
+    if left == 0 {
+      continue;
+    }
+    if let Ok(entries) = std::fs::read_dir(&current) {
+      for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+          out.push(format!("{}/", path.display()));
+          stack.push((path, left - 1));
+        } else {
+          out.push(path.display().to_string());
+        }
+        if out.len() >= 200 {
+          return out;
+        }
       }
     }
   }
-  let backend_path = found.into_iter().next()?;
+  out
+}
 
-  let log_path = std::env::temp_dir().join("vuln-sentinel-backend-startup.log");
-  let log_file = OpenOptions::new().create(true).append(true).open(&log_path).ok();
+fn try_start_local_backend(app: &tauri::AppHandle, port: u16) -> Option<PathBuf> {
+  diag("backend: 开始定位后端可执行文件");
+
+  let candidates = candidate_backend_paths(app);
+  diag(&format!("backend: 候选路径 {} 个", candidates.len()));
+  let mut found: Vec<PathBuf> = Vec::new();
+  for (path, source) in &candidates {
+    let exists = path.exists();
+    diag(&format!("  [{source}] exists={exists} {}", path.display()));
+    if exists {
+      found.push(path.clone());
+    }
+  }
+
+  if found.is_empty() {
+    match std::env::current_exe() {
+      Ok(exe) => match exe.parent() {
+        Some(dir) => {
+          diag(&format!("backend: 候选全未命中，递归查找 {}", dir.display()));
+          walk_for_backend(dir, 6, &mut found);
+          diag(&format!("backend: 递归命中 {} 个", found.len()));
+          if found.is_empty() {
+            diag("backend: 目录结构快照 ↓");
+            for line in snapshot_dir(dir, 3) {
+              diag(&format!("  dir: {line}"));
+            }
+          }
+        }
+        None => diag("backend: current_exe 没有父目录"),
+      },
+      Err(err) => diag(&format!("backend: 取不到 current_exe：{err}")),
+    }
+  }
+
+  let backend_path = match found.into_iter().next() {
+    Some(path) => path,
+    None => {
+      diag("backend: 未找到后端，放弃启动");
+      return None;
+    }
+  };
+  diag(&format!("backend: 选中 {}", backend_path.display()));
+
+  let log_file = OpenOptions::new()
+    .create(true)
+    .append(true)
+    .open(backend_log_path())
+    .ok();
 
   let mut command = Command::new(&backend_path);
   if let Some(parent) = backend_path.parent() {
@@ -91,19 +243,64 @@ fn try_start_local_backend(app: &tauri::AppHandle, port: u16) -> Option<PathBuf>
     .creation_flags(0x08000000)
     .spawn()
   {
-    Ok(_) => Some(backend_path),
-    Err(_) => None,
+    Ok(child) => {
+      diag(&format!("backend: 已启动 pid={}", child.id()));
+      Some(backend_path)
+    }
+    Err(err) => {
+      diag(&format!("backend: 启动失败 {err}"));
+      None
+    }
   }
 }
 
+/// 本地端口探测必须有超时。`TcpStream::connect` 在目标端口无人监听时
+/// 会等系统 connect 超时，遇到防火墙静默丢包能干等到十几秒，把 setup 卡死。
+fn port_is_open(addr: &str) -> bool {
+  match addr.parse::<SocketAddr>() {
+    Ok(socket) => TcpStream::connect_timeout(&socket, Duration::from_millis(600)).is_ok(),
+    Err(_) => false,
+  }
+}
+
+/// 「端口能连上」不等于「后端真的在跑」。
+///
+/// 本机装了代理/安全过滤驱动时，连一个没人监听的本地端口也可能被接住并返回成功，
+/// 于是壳会误判「后端已在运行」而放弃启动，表现就是安装完白屏、后端进程不存在。
+/// 所以这里不看 connect 结果，只认 HTTP 健康检查的真实响应。
+fn backend_is_alive(addr: &str) -> bool {
+  let socket = match addr.parse::<SocketAddr>() {
+    Ok(socket) => socket,
+    Err(_) => return false,
+  };
+  let mut stream = match TcpStream::connect_timeout(&socket, Duration::from_millis(800)) {
+    Ok(stream) => stream,
+    Err(_) => return false,
+  };
+  let _ = stream.set_read_timeout(Some(Duration::from_millis(1200)));
+  let _ = stream.set_write_timeout(Some(Duration::from_millis(800)));
+  let request = format!("GET /health/live HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n");
+  if stream.write_all(request.as_bytes()).is_err() {
+    return false;
+  }
+  let mut buffer = [0u8; 256];
+  match stream.read(&mut buffer) {
+    Ok(count) if count > 0 => {
+      let text = String::from_utf8_lossy(&buffer[..count]);
+      text.starts_with("HTTP/") && text.contains(" 200")
+    }
+    _ => false,
+  }
+}
+
+/// 按墙上时间等待，不用迭代次数当时间——每次探测本身的耗时是不确定的。
 fn wait_for_backend_ready(addr: &str, timeout_seconds: u64) -> bool {
-  let mut elapsed = 0;
-  while elapsed < timeout_seconds * 10 {
-    if TcpStream::connect(addr).is_ok() {
+  let deadline = Instant::now() + Duration::from_secs(timeout_seconds);
+  while Instant::now() < deadline {
+    if backend_is_alive(addr) {
       return true;
     }
-    thread::sleep(Duration::from_millis(100));
-    elapsed += 1;
+    thread::sleep(Duration::from_millis(300));
   }
   false
 }
@@ -122,7 +319,7 @@ fn show_loading(window: &tauri::WebviewWindow, message: &str) {
       if (existing) existing.remove();
       var boot = document.createElement('div');
       boot.id = 'vs-boot-screen';
-      boot.style.cssText = 'position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,#0f172a 0%,#111827 100%);color:#e5e7eb;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;';
+      boot.style.cssText = 'position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,#0f172a 0%,#111827 100%);color:#e5e7eb;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;';
       boot.innerHTML = '<div style="max-width:560px;padding:28px 30px;border-radius:16px;background:rgba(15,23,42,.78);border:1px solid rgba(148,163,184,.18);box-shadow:0 20px 60px rgba(0,0,0,.38);"><div style="font-size:22px;font-weight:700;margin-bottom:10px;">Vuln Sentinel 正在启动</div><div style="font-size:14px;line-height:1.8;color:#cbd5e1;">{}<\/div><div style="margin-top:18px;height:10px;border-radius:999px;overflow:hidden;background:rgba(148,163,184,.14);"><div style="width:40%;height:100%;border-radius:inherit;background:linear-gradient(90deg,#38bdf8,#22c55e);animation:slide 1.2s ease-in-out infinite;"></div></div></div><style>@keyframes slide {{ 0% {{ transform: translateX(-120%); }} 100% {{ transform: translateX(260%); }} }}</style>';
       (document.body || document.documentElement).appendChild(boot);
     }})();"#,
@@ -131,52 +328,91 @@ fn show_loading(window: &tauri::WebviewWindow, message: &str) {
   let _ = window.eval(&html);
 }
 
+fn hide_loading(window: &tauri::WebviewWindow) {
+  let _ = window.eval(
+    "(function(){var boot=document.getElementById('vs-boot-screen'); if (boot && boot.parentNode) boot.parentNode.removeChild(boot);})();",
+  );
+}
+
 fn show_backend_fallback(window: &tauri::WebviewWindow, backend_hint: &str) {
   let banner_text = format!(
-    "本地服务暂未启动，界面已打开。请检查防火墙、安装包完整性或重新启动安装包。后端路径：{}",
-    backend_hint
+    "本地服务暂未启动，界面已打开。请检查防火墙、安装包完整性或重新启动安装包。后端路径：{}。诊断日志：{}",
+    backend_hint,
+    diag_log_path().display()
   );
   let escaped = escape_js_text(&banner_text);
   let script = format!(
     r#"(function() {{
       var boot = document.getElementById('vs-boot-screen');
       if (boot && boot.parentNode) boot.parentNode.removeChild(boot);
+      var old = document.getElementById('vs-backend-banner');
+      if (old) old.remove();
       var banner = document.createElement('div');
+      banner.id = 'vs-backend-banner';
       banner.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;background:#7c2d12;color:#fff;padding:10px 16px;font-size:13px;line-height:1.5;font-family:system-ui,-apple-system,Segoe UI,Microsoft YaHei,sans-serif';
       banner.textContent = `{}`;
-      document.body.appendChild(banner);
+      (document.body || document.documentElement).appendChild(banner);
     }})();"#,
     escaped
   );
   let _ = window.eval(&script);
 }
 
+/// 页面加载完成前 eval 会被丢弃，所以这类注入必须重试——单次调用就是白屏的成因。
+fn inject_with_retry(window: &tauri::WebviewWindow, rounds: u32, interval: Duration, mut paint: impl FnMut()) {
+  for _ in 0..rounds {
+    paint();
+    thread::sleep(interval);
+  }
+}
+
 fn main() {
+  diag("=== Vuln Sentinel 桌面壳启动 ===");
+  match std::env::current_exe() {
+    Ok(path) => diag(&format!("shell: exe={}", path.display())),
+    Err(err) => diag(&format!("shell: 取不到 current_exe：{err}")),
+  }
+  diag(&format!("shell: temp={}", std::env::temp_dir().display()));
+
   tauri::Builder::default()
     .setup(|app| {
       let port = 8011;
       let address = format!("127.0.0.1:{}", port);
-      let backend_path = if TcpStream::connect(&address).is_ok() {
+      // connect 成功不代表后端在跑（本机代理/安全驱动会接住本地端口），两个都记下来
+      let port_open = port_is_open(&address);
+      let alive = port_open && backend_is_alive(&address);
+      diag(&format!("shell: 端口 {port} connect={port_open} health={alive}"));
+
+      let backend_path = if alive {
+        diag("shell: 已有健康的本机服务，跳过启动");
         None
       } else {
         try_start_local_backend(&app.handle().clone(), port)
       };
 
       if let Some(window) = app.get_webview_window("main") {
-        show_loading(&window, "正在启动本地安全体检服务，请稍候。");
         thread::spawn(move || {
+          // 前 2 秒页面可能还在加载，多打几轮保证启动页真的出现
+          inject_with_retry(&window, 8, Duration::from_millis(250), || {
+            show_loading(&window, "正在启动本地安全体检服务，请稍候。");
+          });
+
           if wait_for_backend_ready(&address, 30) {
-            let _ = window.eval(
-              "(function(){var boot=document.getElementById('vs-boot-screen'); if (boot) boot.remove();})();",
-            );
+            diag("shell: 后端就绪，收起启动页");
+            inject_with_retry(&window, 5, Duration::from_millis(200), || hide_loading(&window));
           } else {
             let hint = backend_path
               .as_ref()
               .map(|path| path.display().to_string())
               .unwrap_or_else(|| "未找到后端可执行文件".to_string());
-            show_backend_fallback(&window, &hint);
+            diag(&format!("shell: 后端未就绪，hint={hint}"));
+            inject_with_retry(&window, 6, Duration::from_millis(240), || {
+              show_backend_fallback(&window, &hint);
+            });
           }
         });
+      } else {
+        diag("shell: 没有找到 main 窗口");
       }
       Ok(())
     })
