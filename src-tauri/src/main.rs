@@ -102,36 +102,39 @@ fn push_candidate(candidates: &mut Vec<(PathBuf, String)>, path: PathBuf, source
 /// Tauri 打包时会把 `..` 映射成 `_up_`，所以装完之后真实落点是
 /// `<安装目录>/_up_/runtime/backend-dist/vuln-sentinel-backend.exe`。
 /// 早期版本只列了 `backend-dist/`，正好错过这个目录，只能靠递归查找碰运气。
-fn candidate_backend_paths(app: &tauri::AppHandle) -> Vec<(PathBuf, String)> {
+fn candidate_backend_paths(app: Option<&tauri::AppHandle>) -> Vec<(PathBuf, String)> {
   let mut candidates: Vec<(PathBuf, String)> = Vec::new();
 
-  let relatives: [(String, &str); 7] = [
-    (BACKEND_EXE.to_string(), "resource:/"),
-    (format!("backend-dist/{BACKEND_EXE}"), "resource:/backend-dist"),
-    (format!("backend/{BACKEND_EXE}"), "resource:/backend"),
-    (format!("resources/backend-dist/{BACKEND_EXE}"), "resource:/resources/backend-dist"),
-    (format!("_up_/runtime/backend-dist/{BACKEND_EXE}"), "resource:/_up_/runtime/backend-dist"),
-    (format!("_up_/runtime/{BACKEND_EXE}"), "resource:/_up_/runtime"),
-    (format!("runtime/backend-dist/{BACKEND_EXE}"), "resource:/runtime/backend-dist"),
-  ];
-  for (relative, label) in relatives {
-    if let Ok(path) = app.path().resolve(relative.as_str(), BaseDirectory::Resource) {
-      push_candidate(&mut candidates, path, label);
+  // 只有拿到 AppHandle 时才能解析 Resource 目录；main 阶段拿不到，靠 exe 目录覆盖
+  if let Some(app) = app {
+    let relatives: [(String, &str); 7] = [
+      (BACKEND_EXE.to_string(), "resource:/"),
+      (format!("backend-dist/{BACKEND_EXE}"), "resource:/backend-dist"),
+      (format!("backend/{BACKEND_EXE}"), "resource:/backend"),
+      (format!("resources/backend-dist/{BACKEND_EXE}"), "resource:/resources/backend-dist"),
+      (format!("_up_/runtime/backend-dist/{BACKEND_EXE}"), "resource:/_up_/runtime/backend-dist"),
+      (format!("_up_/runtime/{BACKEND_EXE}"), "resource:/_up_/runtime"),
+      (format!("runtime/backend-dist/{BACKEND_EXE}"), "resource:/runtime/backend-dist"),
+    ];
+    for (relative, label) in relatives {
+      if let Ok(path) = app.path().resolve(relative.as_str(), BaseDirectory::Resource) {
+        push_candidate(&mut candidates, path, label);
+      }
     }
-  }
 
-  if let Ok(dir) = app.path().resource_dir() {
-    push_candidate(&mut candidates, dir.join(BACKEND_EXE), "resdir:/");
-    push_candidate(
-      &mut candidates,
-      dir.join("backend-dist").join(BACKEND_EXE),
-      "resdir:/backend-dist",
-    );
-    push_candidate(
-      &mut candidates,
-      dir.join("_up_").join("runtime").join("backend-dist").join(BACKEND_EXE),
-      "resdir:/_up_/runtime/backend-dist",
-    );
+    if let Ok(dir) = app.path().resource_dir() {
+      push_candidate(&mut candidates, dir.join(BACKEND_EXE), "resdir:/");
+      push_candidate(
+        &mut candidates,
+        dir.join("backend-dist").join(BACKEND_EXE),
+        "resdir:/backend-dist",
+      );
+      push_candidate(
+        &mut candidates,
+        dir.join("_up_").join("runtime").join("backend-dist").join(BACKEND_EXE),
+        "resdir:/_up_/runtime/backend-dist",
+      );
+    }
   }
 
   if let Ok(exe) = std::env::current_exe() {
@@ -146,6 +149,16 @@ fn candidate_backend_paths(app: &tauri::AppHandle) -> Vec<(PathBuf, String)> {
         &mut candidates,
         dir.join("_up_").join("runtime").join("backend-dist").join(BACKEND_EXE),
         "exedir:/_up_/runtime/backend-dist",
+      );
+      push_candidate(
+        &mut candidates,
+        dir.join("_up_").join("runtime").join(BACKEND_EXE),
+        "exedir:/_up_/runtime",
+      );
+      push_candidate(
+        &mut candidates,
+        dir.join("runtime").join("backend-dist").join(BACKEND_EXE),
+        "exedir:/runtime/backend-dist",
       );
     }
   }
@@ -200,7 +213,7 @@ fn snapshot_dir(dir: &Path, depth: usize) -> Vec<String> {
   out
 }
 
-fn try_start_local_backend(app: &tauri::AppHandle, port: u16) -> Option<PathBuf> {
+fn try_start_local_backend(app: Option<&tauri::AppHandle>, port: u16) -> Option<PathBuf> {
   diag("backend: 开始定位后端可执行文件");
 
   let candidates = candidate_backend_paths(app);
@@ -409,7 +422,12 @@ fn find_main_window(handle: &tauri::AppHandle, tries: u32) -> Option<tauri::Webv
 ///
 /// 放在独立线程的另一个原因是容错：本机若装了会拦截无签名程序的 HIPS，
 /// 任何一步被拖住都只影响这个线程，主线程的消息循环照常运转。
-fn startup_worker(window: tauri::WebviewWindow, handle: tauri::AppHandle, port: u16) {
+fn startup_worker(
+  window: tauri::WebviewWindow,
+  handle: tauri::AppHandle,
+  port: u16,
+  started_early: bool,
+) {
   let address = format!("127.0.0.1:{}", port);
   mark("worker-start");
 
@@ -418,10 +436,13 @@ fn startup_worker(window: tauri::WebviewWindow, handle: tauri::AppHandle, port: 
     show_loading(&window, "正在启动本地安全体检服务，请稍候。");
   });
 
-  if backend_alive_with_deadline(&address, Duration::from_secs(3)) {
+  if started_early {
+    mark("backend-started-in-main");
+  } else if backend_alive_with_deadline(&address, Duration::from_secs(3)) {
     mark("backend-already-alive");
   } else {
-    match try_start_local_backend(&handle, port) {
+    // main 阶段没能拉起（或环境不允许），这里用 AppHandle 再试一次
+    match try_start_local_backend(Some(&handle), port) {
       Some(path) => {
         mark("backend-spawn-requested");
         diag(&format!("shell: 后端启动指令已发出 path={}", path.display()));
@@ -442,23 +463,42 @@ fn startup_worker(window: tauri::WebviewWindow, handle: tauri::AppHandle, port: 
 }
 
 fn main() {
-  diag("=== Vuln Sentinel 桌面壳启动 ===");
+  mark("main-enter");
   match std::env::current_exe() {
     Ok(path) => diag(&format!("shell: exe={}", path.display())),
     Err(err) => diag(&format!("shell: 取不到 current_exe：{err}")),
   }
   diag(&format!("shell: temp={}", std::env::temp_dir().display()));
 
+  // 后端是与 UI 解耦的 sidecar，不依赖 Tauri 的任何生命周期钩子。
+  // 在进入 Builder 之前就拉起，这样即便 setup 钩子被环境拦截，服务也照常起来。
+  let port: u16 = 8011;
+  let address = format!("127.0.0.1:{}", port);
+  let started_early = if backend_alive_with_deadline(&address, Duration::from_secs(2)) {
+    mark("backend-already-alive-in-main");
+    true
+  } else {
+    match try_start_local_backend(None, port) {
+      Some(path) => {
+        mark("backend-started-in-main");
+        diag(&format!("shell: 后端已拉起 path={}", path.display()));
+        true
+      }
+      None => {
+        mark("backend-not-found-in-main");
+        false
+      }
+    }
+  };
+
   tauri::Builder::default()
     .setup(|app| {
-      // setup 里第一行就留标记：主线程一旦卡住，也能看出到底进没进来
       mark("setup-entered");
       let handle = app.handle().clone();
-      let worker_handle = handle.clone();
       thread::spawn(move || match find_main_window(&handle, 200) {
         Some(window) => {
           mark("window-found");
-          startup_worker(window, worker_handle, 8011);
+          startup_worker(window, handle, port, started_early);
         }
         None => mark("window-missing"),
       });
