@@ -964,8 +964,7 @@ EXPECTED: dict[str, set[str]] = {
         "server_exposure",  # 带版本号的 Server / X-Powered-By
         "prototype_pollution",  # __proto__ 内容被合并
         "info_leak",  # 首页 HTML 注释里有内网 IP / 待删口令提示 + /debug 吐堆栈
-        "sensitive_path",  # /.env 可匿名下载
-        "sensitive_config_exposure",  # 同上，另一个检测器覆盖的更广的配置清单
+        "sensitive_config_exposure",  # /.env 可匿名下载（SensitivePathDetectorPlugin 已下线，只剩这一条）
         "passive_exposure",  # /debug 页面里的调试信息属于被动暴露
         "sensitive_endpoint",  # /debug 端点公开
     },
@@ -1001,7 +1000,9 @@ SITE_WIDE_DETECTORS = {
     "broken_access_control",
     "outdated_component",
     # 同理：探的是根目录下固定的配置文件清单
-    "sensitive_path",
+    "sensitive_config_exposure",
+    "sensitive_endpoint",
+    "backup_exposure",
 }
 
 

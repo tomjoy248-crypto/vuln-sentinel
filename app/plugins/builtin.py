@@ -3408,7 +3408,6 @@ def register_builtin_detectors() -> None:
         ReflectedXSSDetector,
         RequestSmugglingDetector,
         SensitiveConfigExposureDetector,
-        SensitivePathDetectorPlugin,
         SQLiDetector,
         SSTIDetector,
         SSRFDetector,
@@ -3444,7 +3443,13 @@ def register_builtin_detectors() -> None:
     DetectorRegistry.register(ReflectedXSSDetector())
     DetectorRegistry.register(InfoLeakDetector())
     DetectorRegistry.register(CSRFDetector())
-    DetectorRegistry.register(SensitivePathDetectorPlugin())
+    # SensitivePathDetectorPlugin 不再注册：它的 13 条探测路径（.env / .git/config /
+    # config.php / *.yml ...）全部落在 SENSITIVE_CONFIG_SUFFIXES 里，产出的一律是
+    # sensitive_config_exposure —— 与下面的 SensitiveConfigExposureDetector 完全重叠，
+    # 而且清单更短、判据更松（只做 marker 包含，没有正则）。同一份 /.env 因此被报两次。
+    # 配置文件的覆盖面交由 SensitiveConfigExposureDetector 独占；detect_sensitive_paths_src
+    # 仍保留在 src_scanner 中，供 /api/finding/verify-reproduce 复现该类 finding 使用。
+    # DetectorRegistry.register(SensitivePathDetectorPlugin())
     DetectorRegistry.register(AuthWeaknessDetector())
     DetectorRegistry.register(BruteforceProtectionDetector())
     DetectorRegistry.register(APIAuthMissingDetector())
