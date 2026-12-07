@@ -10,6 +10,16 @@
 - 新增 `docs/BATCH_TARGET_AUDIT.md`：完整用法说明——12 节，含它到底发什么请求、五种调用形态、输出逐状态解读与下一步动作、落盘文件格式、退出码与 bash/PowerShell/CI 串联、从清单到报告的 5 步闭环、常见坑、命令速查、`--help` 原始输出。
 - 补三个参数把闭环接上：`--check-timeout`（单目标超时，默认 10s）、`--write-reachable`（可达目标另存成可直接喂给 `--targets-file` 的清单）、`--write-unreachable`（未通过目标另存，行尾带原因）。后两个只配合 `--check-targets` 用，单独给直接报错。
 - `load_targets` 支持行内注释（两个空格 + `#`）：未通过清单落盘后是 `# url  # 原因`，人工确认去掉行首 `#` 即可恢复扫描，不用再删行尾。单个 `#`（URL 片段）不当注释切分。
+- 新增 `scripts/oast_public_check.py`：验证 interactsh 公开实例能不能真的收到回连（注册 → 回连 → 轮询 → 归位），生产上前先跑一遍。
+- 新增 `docs/OAST_DEPLOY.md`：三条回连通道怎么选、自建泛解析与端口要求、怎么验证真的生效、`--check` 应答 IP 是 `198.18.x.x` 说明取到了代理 fake-ip。
+- 本地全链路复跑通过：SSRF / 盲 XXE / 盲命令注入三类各一遍，注入 → 回连 → 归位 → finding 全通。
+
+### 已知问题 - Windows 安装包启动后白屏，本地服务未自动拉起（2026-12-07 实机验收发现）
+- 在 12.3.1 安装包上复现：静默安装成功（`%LOCALAPPDATA%` 或历史目录），桌面壳进程能起来、窗口标题正常，但**页面全白**，`127.0.0.1:8011` 无监听，且 `%TEMP%\vuln-sentinel-backend-startup.log` 没有生成——说明 `try_start_local_backend` 在找到后端之前就返回了 `None`。
+- 对照：安装包内 `_up_/runtime/backend-dist/vuln-sentinel-backend.exe` 单独启动完全正常（`/api/version` → 12.3.1，db ok），因此不是后端问题，是壳的定位/拉起逻辑。
+- 已排除：包完整性（SHA256 与 GitHub digest 逐字节一致）、PE 版本资源（12.3.1）、后端缺失（`_up_` 内存在）。
+- CI 的 `windows-installer-download-verify` 只校验大小 / MZ 头 / SHA256，**从没真正启动过安装后的应用**，所以这一路没被拦住。
+- 待办：壳里加候选路径与 spawn 错误的落盘日志、补齐 `_up_/runtime/backend-dist` 候选、CI 冒烟改成真的启动并探测 `/api/health`。**在修好之前不建议发新安装包。**
 - 新增 `tests/test_v1232_target_list_check.py`（8 例）：注释/空行/补协议/去重/文件缺失、可达与不可达的分级、混合清单计数、校验档位不触发任何检测器。
 - 用 12.3.1 跑了一遍已授权目标（gsm / gop.ztgame.com）确认无回归：各 1 条 HSTS 缺失，与基线一致。
 

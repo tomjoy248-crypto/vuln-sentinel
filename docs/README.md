@@ -30,6 +30,7 @@
 | [Windows 桌面壳打包](WINDOWS_DESKTOP_BUILD_AND_START.md) | 本地构建与启动流程 |
 | [PDF 交付说明](pdf-delivery-guide.md) | PDF 交付物的生成与检查 |
 | [批量授权资产回归](BATCH_TARGET_AUDIT.md) | `--check-targets` 清单校验、批量扫描与报告读取 |
+| [OAST 部署与验证](OAST_DEPLOY.md) | 三条回连通道怎么选、自建步骤、怎么验证真的生效 |
 
 ## 验收与交付
 
