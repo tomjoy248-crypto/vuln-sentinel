@@ -70,7 +70,7 @@ async def detect_ssti(url: str, params: list[str]) -> list[dict]:
 
     baseline_body = ""
     try:
-        resp = await client.get(url, timeout=10.0, follow_redirects=True)
+        resp = await client.get(url, timeout=10.0, follow_redirects=True, headers=headers)
         baseline_body = _safe_read_body(resp).lower()
     except Exception:
         pass
@@ -897,6 +897,7 @@ async def _probe_boolean_blind(
     param: str,
     baseline_body: str,
     baseline_status: int,
+    headers: dict[str, str] | None = None,
 ) -> bool:
     """对同一参数补发 1=1 / 1=2 两个对照请求，交给差分判据。"""
     from urllib.parse import parse_qs as _parse_qs
@@ -912,6 +913,7 @@ async def _probe_boolean_blind(
                 _build_test_url(url, param, f"{original}{tail}"),
                 timeout=10.0,
                 follow_redirects=True,
+                headers=headers,
             )
         except Exception:
             return False
@@ -931,8 +933,16 @@ async def _probe_boolean_blind(
 
 
 
-async def detect_sqli(url: str, params: list[str]) -> list[dict]:
-    """SQL 注入检测：错误回显 / 时间盲注 / 布尔盲注。"""
+async def detect_sqli(
+    url: str,
+    params: list[str],
+    headers: dict[str, str] | None = None,
+) -> list[dict]:
+    """SQL 注入检测：错误回显 / 时间盲注 / 布尔盲注。
+
+    ``headers`` 必须原样带上：大量接口要先登录才能访问，不带认证拿到的全是
+    401，注入检测等于没跑（靶场里这个缺陷一测就露）。
+    """
     if not params:
         return []
     findings: list[dict] = []
@@ -943,7 +953,7 @@ async def detect_sqli(url: str, params: list[str]) -> list[dict]:
     baseline_time = 0.0
     baseline_status = 0
     try:
-        resp = await client.get(url, timeout=10.0, follow_redirects=True)
+        resp = await client.get(url, timeout=10.0, follow_redirects=True, headers=headers)
         baseline_body = _safe_read_body(resp)
         baseline_status = resp.status_code
         baseline_time = resp.elapsed.total_seconds() if resp.elapsed else 0.0
@@ -955,7 +965,9 @@ async def detect_sqli(url: str, params: list[str]) -> list[dict]:
             test_url = _build_test_url(url, param, payload)
             try:
                 start = time.time()
-                resp = await client.get(test_url, timeout=10.0, follow_redirects=True)
+                resp = await client.get(
+                    test_url, timeout=10.0, follow_redirects=True, headers=headers
+                )
                 elapsed = time.time() - start
                 body = _safe_read_body(resp).lower()
 
@@ -1027,7 +1039,7 @@ async def detect_sqli(url: str, params: list[str]) -> list[dict]:
                         )
                     # 3. 布尔盲注：补一组 1=1 / 1=2 差分对照，不靠「长度变了」下结论
                     elif await _probe_boolean_blind(
-                        client, url, param, baseline_body, baseline_status
+                        client, url, param, baseline_body, baseline_status, headers
                     ):
                         findings.append(
                             {
@@ -1069,7 +1081,11 @@ async def detect_sqli(url: str, params: list[str]) -> list[dict]:
 
 
 
-async def detect_reflected_xss(url: str, params: list[str]) -> list[dict]:
+async def detect_reflected_xss(
+    url: str,
+    params: list[str],
+    headers: dict[str, str] | None = None,
+) -> list[dict]:
     """反射型 XSS 检测：检查 payload 是否原样反射且未被过滤。"""
     if not params:
         return []
@@ -1080,7 +1096,9 @@ async def detect_reflected_xss(url: str, params: list[str]) -> list[dict]:
         for payload in XSS_PAYLOADS_V2[:3]:
             test_url = _build_test_url(url, param, payload)
             try:
-                resp = await client.get(test_url, timeout=10.0, follow_redirects=True)
+                resp = await client.get(
+                    test_url, timeout=10.0, follow_redirects=True, headers=headers
+                )
                 body = _safe_read_body(resp)
 
                 # 检查 payload 是否原样反射
@@ -1202,8 +1220,15 @@ async def detect_csrf_forms(url: str) -> list[dict]:
 
 
 
-async def detect_command_injection(url: str, params: list[str]) -> list[dict]:
-    """命令注入检测：发送系统命令 payload，检查响应中是否出现命令执行特征。"""
+async def detect_command_injection(
+    url: str,
+    params: list[str],
+    headers: dict[str, str] | None = None,
+) -> list[dict]:
+    """命令注入检测：发送系统命令 payload，检查响应中是否出现命令执行特征。
+
+    ``headers`` 与 SQLi 检测同理：需要登录的接口不带认证只会拿到 401。
+    """
     if not params:
         return []
     findings: list[dict] = []
@@ -1226,7 +1251,9 @@ async def detect_command_injection(url: str, params: list[str]) -> list[dict]:
             test_url = _build_test_url(url, param, payload)
             try:
                 start = time.time()
-                resp = await client.get(test_url, timeout=10.0, follow_redirects=True)
+                resp = await client.get(
+                    test_url, timeout=10.0, follow_redirects=True, headers=headers
+                )
                 elapsed = time.time() - start
                 body = _safe_read_body(resp)
 

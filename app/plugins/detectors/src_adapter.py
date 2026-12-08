@@ -135,7 +135,7 @@ class SQLiDetector(BaseVulnDetector):
     async def detect(self, context: ScanContext) -> list[Finding]:
         from src_scanner import detect_sqli_src
 
-        raw = await detect_sqli_src(context.url)
+        raw = await detect_sqli_src(context.url, context.headers)
         return [old_finding_to_finding(r) for r in raw]
 
 
@@ -149,7 +149,7 @@ class ReflectedXSSDetector(BaseVulnDetector):
     async def detect(self, context: ScanContext) -> list[Finding]:
         from src_scanner import detect_xss_src
 
-        raw = await detect_xss_src(context.url)
+        raw = await detect_xss_src(context.url, context.headers)
         return [old_finding_to_finding(r) for r in raw]
 
 
@@ -482,7 +482,7 @@ class CommandInjectionDetector(BaseVulnDetector):
     async def detect(self, context: ScanContext) -> list[Finding]:
         from src_scanner import detect_command_injection_src
 
-        raw = await detect_command_injection_src(context.url)
+        raw = await detect_command_injection_src(context.url, context.headers)
         return [old_finding_to_finding(r) for r in raw]
 
 

@@ -2138,6 +2138,33 @@ export const APP_TEMPLATE = `</head>
       <p class="lab-brief" id="lab-brief">从左侧选一关开始。</p>
       <div class="lab-objective" id="lab-objective"></div>
 
+      <div class="lab-live" id="lab-live">
+        <div class="lab-live-row">
+          <span class="lab-live-label">真实地址</span>
+          <code class="lab-live-url" id="lab-live-url">—</code>
+          <button class="lab-btn tiny" id="lab-live-copy" title="复制到剪贴板">复制</button>
+          <button class="lab-btn tiny" id="lab-live-open" title="在浏览器里打开">打开</button>
+        </div>
+        <div class="lab-live-row">
+          <span class="lab-live-label">站点入口</span>
+          <div class="lab-live-links" id="lab-live-links"></div>
+        </div>
+        <details class="lab-burp" id="lab-burp">
+          <summary>用 Burp / curl 打这一关</summary>
+          <div class="lab-burp-body">
+            <p class="lab-burp-tip">
+              这一关是真实 HTTP 服务，下面这段可以直接粘进 Burp 的 Repeater。
+              地址里的 <code>&lt;token&gt;</code> 已换成你当前的登录态。
+            </p>
+            <pre id="lab-burp-text" class="lab-burp-text"></pre>
+            <div class="lab-tool-btns">
+              <button class="lab-btn" id="lab-burp-copy">复制请求</button>
+              <button class="lab-btn" id="lab-burp-copy-hdr">只复制认证头</button>
+            </div>
+          </div>
+        </details>
+      </div>
+
       <div class="lab-section-title">构造请求</div>
       <div class="lab-req-bar">
         <select id="lab-method" class="lab-method">

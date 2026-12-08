@@ -359,6 +359,7 @@ async def run_plugin_scan(
                     url=ep.url,
                     headers=context.headers,
                     body=ep.body or "",
+                    method=(ep.method or "GET").upper(),
                     is_https=is_https,
                     ssl_info=ssl_info or {},
                     waf_list=context.waf_list,
@@ -391,6 +392,47 @@ async def run_plugin_scan(
         except Exception as exc:
             logger.warning("Endpoint discovery disabled or failed: %s", exc)
         phase_timings["endpoint_discovery"] = (time.time() - _phase_start) * 1000
+
+    # 1.6 表单注入快速通道（standard 档）
+    #
+    # 登录框、下单、数据导入这类接口，注入点全在请求体里，query 上什么都没有。
+    # 只测 URL 参数的话这些接口永远检不出来。这里在 standard 档做一次「就近
+    # 解析表单 + 只跑请求体注入检测器」，不站内爬行，成本控制在几个请求内。
+    if not deep and (target_depth or "standard") != "quick":
+        _phase_start = time.time()
+        try:
+            form_crawler = DiscoveryCrawler(
+                max_pages=1,
+                request_timeout=4.0,
+                total_timeout=6.0,
+                max_forms=5,
+            )
+            form_endpoints = [
+                ep
+                for ep in await form_crawler.discover(url, headers=context.headers)
+                if ep.method.upper() not in ("GET", "HEAD") and ep.body
+            ]
+            if form_endpoints:
+                from app.plugins.detectors.body_injection import BodyInjectionDetector
+
+                body_detector = BodyInjectionDetector()
+                for ep in form_endpoints[:5]:
+                    sub_ctx = ScanContext(
+                        url=ep.url,
+                        headers=context.headers,
+                        body=ep.body,
+                        method=ep.method.upper(),
+                        is_https=is_https,
+                        ssl_info=ssl_info or {},
+                        waf_list=context.waf_list,
+                        depth="standard",
+                        evidence_store=store,
+                        offline=context.offline,
+                    )
+                    plugin_findings.extend(await body_detector.detect(sub_ctx))
+        except Exception as exc:
+            logger.warning("Form injection quick pass failed: %s", exc)
+        phase_timings["form_injection"] = (time.time() - _phase_start) * 1000
 
     # 2. 参数 fuzz：对发现的端点执行定向注入测试（deep 模式启用）
     if deep:

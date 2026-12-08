@@ -1,5 +1,83 @@
 # 更新日志
 
+## [12.6.0] - 2026-12-08
+
+### 新增 - 靶场挂成真实 HTTP 服务，Burp / curl 能直接打
+
+之前靶场只能在本页的请求构造器里填 method/path 打，所有请求都走
+`POST /api/ctf/send` 这一条内部通道。这对新手友好，但真想练手的人第一件事是把
+地址贴进 Burp，而 Burp 里根本没有那个地址。
+
+这版把每关挂成普通 HTTP 端点：
+
+```
+GET  /lab/sqli-login/login            → 登录页（真表单，浏览器能填）
+POST /lab/sqli-login/login            → 打 handler，拿 flag
+```
+
+响应是原样的：状态码、响应头、body 都由 handler 决定，不套 `{code,data,meta}`
+信封——否则 Burp 里看到的是一坨 JSON，练不出手感。页面里新增「真实地址」栏、
+站点入口按钮和一键复制的 Burp 请求（认证头已替换成当前登录态）。
+
+### 新增 - 每关都有站点外观
+
+配套问题更严重：以前除起始请求以外，任何路径一律 404。浏览器打开根路径是 404、
+爬虫爬到第一跳就断、表单永远发现不了。于是「漏洞明明在，扫描器一个也看不见」。
+
+现在每关补了站点结构（`app/ctf/sites.py` + `app/ctf/site.py`）：
+
+- 根路径渲染站点首页，列出站内入口（`/product?id=1`、`/api/orders/1001` …）
+- 只收 POST 的接口，GET 时渲染成能填的表单（含 file / textarea 两种）
+- 支持 `OPTIONS` 返回 `Allow`，工具做能力探测不会撞 404
+- 页面上的链接与表单 action 自动带 `/lab/<关卡>` 前缀——写成裸 `/login` 的话，
+  浏览器会把它提交到宿主应用的 `/login` 上去（这个 bug 实测把爬虫带跑了）
+
+### 修复 - 注入检测丢掉了认证头（影响所有需要登录的接口）
+
+`detect_sqli` / `detect_reflected_xss` / `detect_command_injection` 只接收 URL，
+拿到 context 里的 headers 也没往下传。后果很直接：需要 Cookie / Token 的接口，
+检测器发过去一律 401，然后什么也测不到——而这类接口在真实系统里占大多数。
+
+现在三个函数都接收 `headers` 并透传，适配器统一改成 `detect_*_src(context.url,
+context.headers)`。
+
+### 新增 - 请求体注入检测（表单与 JSON）
+
+原有注入检测只把 payload 塞进 URL 的 query。登录框、下单、数据导入、改资料这类
+接口参数全在请求体里，query 上什么都没有，于是长期检不出来。
+
+新增 `app/plugins/detectors/body_injection.py`：
+
+- 按 content-type 拆出 form / json 参数，逐个替换成触发语法错误的 payload
+- 判据是「基线里没有、注入后出现」的数据库报错（差分，避免站点本来就报错时误报）
+- 命令注入同理：原值续 `;id`，看响应里是否出现 `uid=` / `gid=` 这类执行特征
+- standard 档新增「表单注入快速通道」：只解析当前页面的表单、只跑这一个检测器，
+  实测耗时约 0.5s，不站内爬行
+
+顺带修了 `ScanContext` 缺 `method` 字段的问题——端点发现会把表单接口交给检测器，
+但早前没记录方法，所有端点一律按 GET 打，请求体白丢。
+
+### 靶场作为检测基准：18 关实测
+
+拿 18 关当 ground truth 跑 standard 档（脚本 `scripts/dev_lab_scan_probe.py`）：
+
+| 关卡 | 改前 | 改后 |
+| --- | --- | --- |
+| sqli-login（表单登录注入） | 无 sqli | **检出 sqli** |
+| cmd-injection（表单命令注入） | 无 | **检出 command_injection** |
+| sqli-union / xss-reflect / ssti-template / source-leak / upload-bypass | 已检出 | 不变 |
+
+需要登录、JSON body、PATCH、二次请求这几类（idor-order、nosql-inject、
+mass-assignment、reset-token、xxe-import、ssrf-internal、logic-price、
+php-object-inject）仍未检出，是本轮之后的明确缺口。
+
+### 测试
+
+- 后端靶场测试 80 → 88 例：新增真实端点鉴权、表单渲染、首页入口、原样响应、
+  OPTIONS、**18 关入口页全部可打开**、`/lab/` 限流规则、认证头透传断言。
+- 新增 `tests/test_body_injection.py`（6 例）：表单/JSON 拆参、基线差分不误报、
+  GET 无 body 直接跳过。
+
 ## [12.5.0] - 2026-12-08
 
 ### 新增 - 靶场扩到 18 关（新增反序列化、NoSQL 注入、批量赋值、令牌伪造）

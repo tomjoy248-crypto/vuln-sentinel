@@ -157,6 +157,9 @@ class RateLimiter:
             # 靶场是"高频试 payload"的场景，玩家一分钟能发几十个请求，
             # 套用 30/min 的通用配额会把人挡在 429 上，等于靶场不能用。
             RateLimitRule("/api/ctf/", 300, 60),
+            # 真实挂载的靶场端点（/lab/...）同样是要被 Burp 高频打的环境，
+            # 而且扫描器整轮跑下来请求数是以百计的，配额得跟 /api/ctf 对齐。
+            RateLimitRule("/lab/", 300, 60),
             RateLimitRule("/api/", default_rpm, default_burst),
         ]
 
@@ -291,6 +294,9 @@ class RedisRateLimiter:
             # 靶场是"高频试 payload"的场景，玩家一分钟能发几十个请求，
             # 套用 30/min 的通用配额会把人挡在 429 上，等于靶场不能用。
             RateLimitRule("/api/ctf/", 300, 60),
+            # 真实挂载的靶场端点（/lab/...）同样是要被 Burp 高频打的环境，
+            # 而且扫描器整轮跑下来请求数是以百计的，配额得跟 /api/ctf 对齐。
+            RateLimitRule("/lab/", 300, 60),
             RateLimitRule("/api/", default_rpm, default_burst),
         ]
         self._redis: Any = None

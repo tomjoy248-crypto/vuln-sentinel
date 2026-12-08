@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.ctf.http import Request, Response, escape_html, page
+from app.ctf.site import Site
 from app.ctf.sandbox import TemplateEngine, ToyShell, VirtualFS, XxeProcessor
 
 HANDLER = Callable[[Request, "Lab"], Response]
@@ -54,6 +55,8 @@ class Challenge:
     starter: dict[str, Any]
     files: dict[str, str]
     handler: HANDLER
+    # 站点外观：根路径渲染首页、接口 GET 时渲染表单。不填就退回纯 handler 行为
+    site: Site | None = None
 
     @property
     def flag(self) -> str:
@@ -71,7 +74,28 @@ class Challenge:
             "hint_count": len(self.hints),
             "starter": self.starter,
             "flag_prefix": "FLAG{",
+            # 前端「浏览到这一页」按钮直接用；含表单的接口也一并给出
+            "entry_path": "/",
+            "endpoints": self._endpoints(),
         }
+
+    def _endpoints(self) -> list[dict[str, str]]:
+        """该关可访问的路径清单（扫描器与前端都用得上）。"""
+        if self.site is None:
+            return [{"path": "/", "method": "GET", "label": self.title}]
+        seen: dict[str, dict[str, str]] = {}
+        for href, text in self.site.links:
+            seen.setdefault(href, {"path": href, "method": "GET", "label": text})
+        for form in self.site.forms:
+            seen.setdefault(
+                form.action,
+                {
+                    "path": form.action,
+                    "method": form.method.upper(),
+                    "label": form.title or form.action,
+                },
+            )
+        return list(seen.values())
 
 
 # ---------------------------------------------------------------- 响应构造

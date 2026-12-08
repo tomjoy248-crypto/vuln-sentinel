@@ -46,16 +46,29 @@ def _query_params(url: str) -> list[str]:
     return list(parse_qs(urlparse(url).query, keep_blank_values=True).keys())[:10]
 
 
-async def detect_sqli_src(url: str, *_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
-    """Delegate SQLi detection to the maintained implementation."""
+async def detect_sqli_src(
+    url: str,
+    headers: dict[str, str] | None = None,
+    *_args: Any,
+    **_kwargs: Any,
+) -> list[dict[str, Any]]:
+    """Delegate SQLi detection to the maintained implementation.
+
+    认证头要透传下去：需要登录的接口不带 Token 只会拿到 401。
+    """
     from main import detect_sqli
-    return await detect_sqli(url, _query_params(url))
+    return await detect_sqli(url, _query_params(url), headers or None)
 
 
-async def detect_xss_src(url: str, *_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+async def detect_xss_src(
+    url: str,
+    headers: dict[str, str] | None = None,
+    *_args: Any,
+    **_kwargs: Any,
+) -> list[dict[str, Any]]:
     """Delegate reflected XSS detection to the maintained implementation."""
     from main import detect_reflected_xss
-    return await detect_reflected_xss(url, _query_params(url))
+    return await detect_reflected_xss(url, _query_params(url), headers or None)
 
 
 async def run_src_scan(url: str, headers: dict | None = None, is_https: bool = False, ssl_info: dict | None = None) -> list[dict[str, Any]]:
@@ -587,9 +600,14 @@ async def detect_xxe_src(url: str, headers: dict | None = None, body: str = "", 
     return await detect_xxe(url, _query_params(url))
 
 
-async def detect_command_injection_src(url: str, *_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+async def detect_command_injection_src(
+    url: str,
+    headers: dict[str, str] | None = None,
+    *_args: Any,
+    **_kwargs: Any,
+) -> list[dict[str, Any]]:
     from main import detect_command_injection
-    return await detect_command_injection(url, _query_params(url))
+    return await detect_command_injection(url, _query_params(url), headers or None)
 async def detect_path_traversal_src(url: str, *_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
     """路径遍历。同样不能再留空桩，否则 traversal 检测器永远不报。"""
     from main import detect_directory_traversal

@@ -3402,6 +3402,7 @@ def register_builtin_detectors() -> None:
         InfoLeakDetector,
         JWTSecurityDetector,
         LogicBypassDetector,
+        BodyInjectionDetector,
         NoSQLInjectionDetector,
         OpenRedirectDetector,
         OutdatedComponentDetector,
@@ -3441,6 +3442,7 @@ def register_builtin_detectors() -> None:
     DetectorRegistry.register(CookieSecurityDetector())
     DetectorRegistry.register(CORSSecurityDetector())
     DetectorRegistry.register(SQLiDetector())
+    DetectorRegistry.register(BodyInjectionDetector())
     DetectorRegistry.register(SSTIDetector())
     DetectorRegistry.register(ReflectedXSSDetector())
     DetectorRegistry.register(InfoLeakDetector())

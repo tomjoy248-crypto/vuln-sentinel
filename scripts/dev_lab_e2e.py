@@ -158,11 +158,38 @@ def main(argv=None) -> int:
         if total and total != 18:
             failures.append(f"关卡数应为 18，实际 {total}")
 
+        # 真实地址栏 / 入口按钮 / Burp 请求块（v12.6.0 新增）
+        live_url = evaluate(ws, "document.getElementById('lab-live-url').textContent")
+        links = evaluate(
+            ws, "document.querySelectorAll('#lab-live-links .lab-live-link').length"
+        )
+        burp = evaluate(ws, "document.getElementById('lab-burp-text').textContent")
+        print("真实地址:", live_url)
+        print("站点入口数:", links)
+        if "/lab/" not in (live_url or ""):
+            failures.append(f"真实地址没带 /lab/ 前缀：{live_url}")
+        if not links:
+            failures.append("站点入口按钮是空的")
+        if "Authorization: Bearer" not in (burp or ""):
+            failures.append("Burp 请求块缺认证头")
+        if " /lab/" not in (burp or ""):
+            failures.append("Burp 请求行没指向挂载端点")
+
+        # 点一个站点入口，路径框应被填上
+        if links:
+            evaluate(ws, "document.querySelector('#lab-live-links .lab-live-link').click(); 1")
+            time.sleep(0.3)
+            filled = evaluate(ws, "document.getElementById('lab-path').value")
+            print("入口按钮填入的路径:", filled)
+            if not filled:
+                failures.append("点入口按钮没有回填路径")
+
         # 真正打一关：IDOR → 改 id → 发送 → 一键填入 → 提交
         evaluate(ws, "document.querySelector('[data-id=\"idor-order\"]').click(); 1")
         time.sleep(0.6)
         evaluate(
             ws,
+            "document.getElementById('lab-method').value='GET';"
             "document.getElementById('lab-path').value='/api/orders/1004';"
             "document.getElementById('lab-headers').value='X-User-Id: 1001'; 1",
         )

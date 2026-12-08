@@ -746,3 +746,93 @@ def test_ctf_rate_limit_allows_a_solving_session():
     for _ in range(60):
         allowed, _headers = asyncio.run(limiter.check("/api/ctf/send", "127.0.0.1"))
         assert allowed, "靶场请求被限流拦截"
+
+
+# ---------------------------------------------------------------- 真实 HTTP 挂载
+
+
+def test_lab_mount_requires_login():
+    """靶场挂到真实路径后仍是登录可见，不能被匿名打。"""
+    client = _client()
+    assert client.get("/lab/sqli-login/").status_code in (401, 403)
+
+
+def test_lab_mount_renders_a_form_for_post_only_endpoints():
+    """只收 POST 的接口，GET 时要给出能填的表单，而不是 404。"""
+    client = _client()
+    headers = _auth_headers(client)
+    resp = client.get("/lab/sqli-login/login", headers=headers)
+    assert resp.status_code == 200
+    assert "<form" in resp.text
+    assert 'name="username"' in resp.text
+
+
+def test_lab_mount_home_shows_site_entries():
+    """根路径要渲染站点首页，爬虫才能顺着链接往下走。"""
+    client = _client()
+    headers = _auth_headers(client)
+    resp = client.get("/lab/sqli-union/", headers=headers)
+    assert resp.status_code == 200
+    assert "商品中心" in resp.text
+    assert "/product?id=1" in resp.text
+
+
+def test_lab_mount_reaches_handler_and_returns_raw_response():
+    """挂载端点必须原样返回 handler 的响应，不套 API 信封。"""
+    client = _client()
+    headers = _auth_headers(client)
+    resp = client.post(
+        "/lab/sqli-login/login",
+        headers={**headers, "content-type": "application/x-www-form-urlencoded"},
+        content="username=admin' -- &password=x",
+    )
+    assert resp.status_code == 200
+    assert "FLAG{sqli_login_2026}" in resp.text
+    assert '"code"' not in resp.text  # 没有 {code,data,meta} 包装
+
+
+def test_lab_mount_supports_options_without_auth_leak():
+    """工具会先探 OPTIONS，得给出 Allow，而不是 404。"""
+    client = _client()
+    headers = _auth_headers(client)
+    resp = client.options("/lab/cmd-injection/tools/ping", headers=headers)
+    assert resp.status_code in (200, 204)
+    assert "POST" in resp.headers.get("allow", "")
+
+
+def test_every_challenge_has_a_reachable_entry():
+    """每一关的入口页都必须能打开。
+
+    这条守的是"扫描器爬得进去"：只要有一关根路径还是 404，任何自动化工具
+    在第一跳就放弃了，那一关的漏洞永远不可能被发现。
+    """
+    client = _client()
+    headers = _auth_headers(client)
+    for challenge in CHALLENGES:
+        resp = client.get(f"/lab/{challenge.id}/", headers=headers)
+        assert resp.status_code == 200, f"{challenge.id} 入口页打不开"
+        assert "404" not in resp.text[:80], f"{challenge.id} 入口页还是 404"
+
+
+def test_lab_rate_limit_is_registered():
+    """/lab/ 与 /api/ctf/ 同一条配额，否则扫描器整轮跑会被 429 掐断。"""
+    from app.core.rate_limiter import RateLimiter
+
+    limiter = RateLimiter()
+    rule = limiter.get_rule("/lab/sqli-login/login")
+    assert rule is not None
+    assert rule.requests_per_minute >= 120
+
+
+def test_injection_detectors_pass_auth_headers_through():
+    """注入检测必须带上认证头，否则需要登录的接口一律 401，等于没测。"""
+    import inspect
+
+    from app.plugins.detectors.src_adapter import ReflectedXSSDetector, SQLiDetector
+    from src_scanner import detect_sqli_src, detect_xss_src
+
+    for fn in (detect_sqli_src, detect_xss_src):
+        assert "headers" in inspect.signature(fn).parameters, fn.__name__
+    for cls in (SQLiDetector, ReflectedXSSDetector):
+        source = inspect.getsource(cls.detect)
+        assert "context.headers" in source, f"{cls.name} 没有透传认证头"

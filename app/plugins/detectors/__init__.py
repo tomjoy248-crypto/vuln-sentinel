@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from app.plugins.detectors.auth_token import JWTSecurityDetector
+from app.plugins.detectors.body_injection import BodyInjectionDetector
 from app.plugins.detectors.business import (
     APIAuthMissingDetector,
     AuthWeaknessDetector,
@@ -41,6 +42,7 @@ from app.plugins.detectors.src_adapter import (
 )
 
 __all__ = [
+    "BodyInjectionDetector",
     "SQLiDetector",
     "SSTIDetector",
     "ReflectedXSSDetector",

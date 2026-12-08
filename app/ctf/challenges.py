@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from app.ctf.levels_a import LEVELS_A
@@ -12,8 +13,12 @@ from app.ctf.levels_b import LEVELS_B
 from app.ctf.levels_c import LEVELS_C
 from app.ctf.model import Challenge, Lab
 from app.ctf.sandbox import VirtualFS
+from app.ctf.sites import SITES
 
-CHALLENGES: tuple[Challenge, ...] = LEVELS_A + LEVELS_B + LEVELS_C
+# 关卡定义只管判定逻辑，站点外观（首页/表单）在 sites.py 里挂上来
+CHALLENGES: tuple[Challenge, ...] = tuple(
+    replace(c, site=SITES.get(c.id)) for c in LEVELS_A + LEVELS_B + LEVELS_C
+)
 
 _INDEX: dict[str, Challenge] = {c.id: c for c in CHALLENGES}
 

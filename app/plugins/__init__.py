@@ -179,6 +179,10 @@ class ScanContext:
     url: str
     headers: dict[str, str] = field(default_factory=dict)
     body: str = ""
+    #: 待扫描请求的方法。端点发现会把表单接口（POST/PATCH）也交给检测器，
+    #: 但这里早前没记录方法，所有端点一律按 GET 打，请求体白丢——请求体里的
+    #: 注入点因此永远测不到。
+    method: str = "GET"
     is_https: bool = False
     ssl_info: dict[str, Any] | None = None
     waf_list: list[dict[str, Any]] = field(default_factory=list)

@@ -1,6 +1,6 @@
 /** CTF 靶场：自己构造 HTTP 请求去打虚拟靶站，拿到 flag 才算通关。 */
 
-import { apiGet, apiPost } from '../api.js';
+import { apiGet, apiPost, getToken } from '../api.js';
 
 let _inited = false;
 let _challenges = [];
@@ -64,6 +64,35 @@ export function init() {
   });
   $('lab-flag-input')?.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter') submitFlag();
+  });
+
+  $('lab-live-copy')?.addEventListener('click', async () => {
+    const ok = await copyText($('lab-live-url')?.textContent || '');
+    setStatus(ok ? '地址已复制，可直接粘进浏览器或 Burp。' : '复制失败，手动选中复制。', ok ? 'ok' : 'bad');
+  });
+
+  $('lab-live-open')?.addEventListener('click', () => {
+    const url = $('lab-live-url')?.textContent;
+    if (url) window.open(url, '_blank', 'noopener');
+  });
+
+  $('lab-live-links')?.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('.lab-live-link');
+    if (!btn) return;
+    const path = btn.getAttribute('data-path') || '/';
+    $('lab-path').value = path;
+    $('lab-method').value = String(btn.querySelector('.lab-live-method')?.textContent || 'GET');
+    setStatus(`已填入 ${path}，点「发送」。`);
+  });
+
+  $('lab-burp-copy')?.addEventListener('click', async () => {
+    const ok = await copyText($('lab-burp-text')?.textContent || '');
+    setStatus(ok ? '完整请求已复制，粘进 Repeater 即可。' : '复制失败，手动选中复制。', ok ? 'ok' : 'bad');
+  });
+
+  $('lab-burp-copy-hdr')?.addEventListener('click', async () => {
+    const ok = await copyText(`Authorization: Bearer ${getToken() || ''}`);
+    setStatus(ok ? '认证头已复制。' : '复制失败，手动选中复制。', ok ? 'ok' : 'bad');
   });
 
   _inited = true;
@@ -179,7 +208,76 @@ function selectChallenge(id) {
   $('lab-result').innerHTML = Number(_progress[id] || 0) >= 100
     ? '<p class="lab-empty ok">这关你已经通关了，想重打可以直接发请求。</p>'
     : '<p class="lab-empty">拿到 flag 后提交，才算通关。</p>';
+  renderLive(c);
   setStatus('改好参数就点「发送」。');
+}
+
+// ---------------------------------------------------------------- 真实地址
+
+function labBase() {
+  try {
+    return window.location.origin;
+  } catch (e) {
+    return '';
+  }
+}
+
+function liveUrlFor(c) {
+  const starter = c.starter || {};
+  const path = String(starter.path || '/');
+  const suffix = path.startsWith('/') ? path : '/' + path;
+  return `${labBase()}/lab/${c.id}${suffix === '/' ? '/' : suffix}`;
+}
+
+function burpText(c) {
+  const starter = c.starter || {};
+  const method = String(starter.method || 'GET').toUpperCase();
+  const path = String(starter.path || '/');
+  let host = '';
+  try {
+    host = window.location.host;
+  } catch (e) {
+    host = '127.0.0.1:8099';
+  }
+  const token = getToken() || '<token>';
+  const lines = [`${method} /lab/${c.id}${path === '/' ? '/' : path} HTTP/1.1`, `Host: ${host}`];
+  lines.push(`Authorization: Bearer ${token}`);
+  Object.entries(starter.headers || {}).forEach(([k, v]) => lines.push(`${k}: ${v}`));
+  lines.push('Accept: */*');
+  const body = starter.body || '';
+  return body ? `${lines.join('\n')}\n\n${body}` : `${lines.join('\n')}\n`;
+}
+
+function renderLive(c) {
+  const urlEl = $('lab-live-url');
+  if (urlEl) urlEl.textContent = liveUrlFor(c);
+
+  const links = $('lab-live-links');
+  if (links) {
+    const entries = c.endpoints || [];
+    links.innerHTML = entries.length
+      ? entries
+          .map(
+            (e) =>
+              `<button class="lab-live-link" data-path="${esc(e.path)}" title="填到下面的路径框">${
+                esc(e.label || e.path)
+              }<span class="lab-live-method">${esc(e.method || 'GET')}</span></button>`
+          )
+          .join('')
+      : '<span class="lab-live-none">这一关只有一个入口</span>';
+  }
+
+  const burp = $('lab-burp-text');
+  if (burp) burp.textContent = burpText(c);
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (e) {
+    return false;
+  }
 }
 
 // ---------------------------------------------------------------- 发请求

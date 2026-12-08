@@ -13,8 +13,16 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from starlette.requests import Request as HttpRequest
+from starlette.responses import Response as HttpResponse
 
 from app.core.response import success_response
+from app.ctf.mount import (
+    LAB_METHODS,
+    build_virtual_request,
+    normalize_subpath,
+    response_headers,
+)
 from main import require_login
 
 router = APIRouter(tags=["CTF 靶场练习"])
@@ -114,6 +122,104 @@ async def api_ctf_hints(
         return success_response(data=get_hints(challenge_id, level))
     except CtfError as exc:
         raise HTTPException(404, str(exc)) from exc
+
+
+@router.get("/api/ctf/access")
+async def api_ctf_access(
+    base: str = Query("", description="外部访问基址，留空则按当前请求推断"),
+    user: dict = Depends(require_login),
+) -> dict:
+    """给「用 Burp / curl 打靶场」准备接入信息。
+
+    页面里的请求构造器对新手友好，但真想练手的人第一件事是把靶场地址贴进
+    Burp。这里一次性给出每关的可直连 URL 和所需请求头。
+    """
+    from app.ctf import list_challenges
+
+    resolved = (base or "").strip().rstrip("/")
+    challenges = list_challenges()
+    return success_response(
+        data={
+            "base": resolved,
+            "auth_header": "Authorization: Bearer <登录后的 token>",
+            "url_pattern": f"{resolved}/lab/<关卡ID><路径>",
+            "challenges": [
+                {
+                    "id": c["id"],
+                    "title": c["title"],
+                    "method": (c.get("starter") or {}).get("method", "GET"),
+                    "url": (
+                        f"{resolved}/lab/{c['id']}"
+                        + (
+                            ""
+                            if (c.get("starter") or {}).get("path", "/") in ("", "/")
+                            else str((c.get("starter") or {}).get("path"))
+                        )
+                    ),
+                }
+                for c in challenges
+            ],
+        },
+        meta={"note": "靶场端点与页面里的请求构造器等价，同一个虚拟环境"},
+    )
+
+
+@router.api_route("/lab/{challenge_id}", methods=list(LAB_METHODS))
+@router.api_route("/lab/{challenge_id}/{subpath:path}", methods=list(LAB_METHODS))
+async def api_lab_mount(
+    challenge_id: str,
+    request: HttpRequest,
+    subpath: str = "",
+    user: dict = Depends(require_login),
+) -> HttpResponse:
+    """把靶场挂成真实 HTTP 端点，供 Burp / curl / 扫描器直接访问。
+
+    响应是**原始**的：handler 写什么状态码、什么头、什么 body 就原样返回，不套
+    ``{code, data, meta}`` 信封。否则 Burp 里看到的是一坨 JSON，练不出手感。
+    """
+    from app.ctf import dispatch
+    from app.ctf.engine import CtfError
+
+    _entry(challenge_id)
+    query = request.url.query
+    path = normalize_subpath(subpath)
+    if query:
+        path = f"{path}?{query}"
+
+    body_bytes = await request.body()
+    virtual_req = build_virtual_request(
+        request.method,
+        path,
+        request.headers,
+        body_bytes,
+    )
+    try:
+        virtual_res = dispatch(
+            challenge_id,
+            method=virtual_req.method,
+            path=virtual_req.path + (f"?{query}" if query else ""),
+            headers=virtual_req.headers,
+            body=virtual_req.body,
+            # 页面上渲染的链接/表单要带外部挂载前缀，否则会提交到靶场外面
+            prefix=f"/lab/{challenge_id}",
+        )
+    except CtfError as exc:
+        return HttpResponse(
+            content=f"靶场请求失败：{exc}",
+            status_code=400,
+            media_type="text/plain; charset=utf-8",
+        )
+
+    if request.method == "HEAD":
+        return HttpResponse(
+            status_code=virtual_res.status,
+            headers=response_headers(virtual_res),
+        )
+    return HttpResponse(
+        content=virtual_res.body,
+        status_code=virtual_res.status,
+        headers=response_headers(virtual_res),
+    )
 
 
 @router.post("/api/ctf/reset")
