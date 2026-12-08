@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 from starlette.requests import Request as HttpRequest
 from starlette.responses import Response as HttpResponse
@@ -42,6 +42,47 @@ class SendPayload(BaseModel):
 class SubmitPayload(BaseModel):
     challenge_id: str
     flag: str = ""
+
+
+async def lab_auth(
+    request: HttpRequest,
+    authorization: str | None = Header(None),
+) -> dict:
+    """靶场端点的鉴权：比接口宽松一档，但仍然是登录可见。
+
+    浏览器地址栏直接打开 ``/lab/...`` 时带不了 ``Authorization`` 头，只靠 Bearer
+    会让「打开」按钮永远拿到 401。这里按优先级认三种凭据：
+
+    1. ``Authorization: Bearer <token>``（Burp / curl / 前端请求）
+    2. ``Cookie: vs_token=<token>``（浏览器会话）
+    3. ``?lab_token=<token>``（地址栏直接打开、iframe 嵌入）
+    """
+    from main import get_db, verify_token
+
+    token = ""
+    if authorization and authorization.lower().startswith("bearer "):
+        token = authorization[7:].strip()
+    if not token:
+        token = request.cookies.get("vs_token") or ""
+    if not token:
+        token = request.query_params.get("lab_token") or ""
+    if not token:
+        raise HTTPException(401, "请先登录")
+
+    user = verify_token(token)
+    if not user:
+        raise HTTPException(401, "登录态无效或已过期")
+    conn = get_db()
+    try:
+        row = conn.execute(
+            "SELECT id, username, role, is_active FROM users WHERE id=?",
+            (user["user_id"],),
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row or not bool(row["is_active"]):
+        raise HTTPException(401, "账号不存在或已停用")
+    return {**user, "username": row["username"], "role": row["role"] or "member"}
 
 
 def _entry(challenge_id: str) -> dict:
@@ -170,7 +211,7 @@ async def api_lab_mount(
     challenge_id: str,
     request: HttpRequest,
     subpath: str = "",
-    user: dict = Depends(require_login),
+    user: dict = Depends(lab_auth),
 ) -> HttpResponse:
     """把靶场挂成真实 HTTP 端点，供 Burp / curl / 扫描器直接访问。
 
@@ -211,15 +252,28 @@ async def api_lab_mount(
         )
 
     if request.method == "HEAD":
-        return HttpResponse(
+        out = HttpResponse(
             status_code=virtual_res.status,
             headers=response_headers(virtual_res),
         )
-    return HttpResponse(
-        content=virtual_res.body,
-        status_code=virtual_res.status,
-        headers=response_headers(virtual_res),
-    )
+    else:
+        out = HttpResponse(
+            content=virtual_res.body,
+            status_code=virtual_res.status,
+            headers=response_headers(virtual_res),
+        )
+    # 从地址栏带 token 进来的，顺手种个 Cookie：页面里的链接就不必每个都挂
+    # lab_token，点进去也不会掉登录态
+    query_token = request.query_params.get("lab_token")
+    if query_token:
+        out.set_cookie(
+            "vs_token",
+            query_token,
+            httponly=True,
+            samesite="lax",
+            max_age=86400,
+        )
+    return out
 
 
 @router.post("/api/ctf/reset")

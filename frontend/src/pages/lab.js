@@ -73,7 +73,12 @@ export function init() {
 
   $('lab-live-open')?.addEventListener('click', () => {
     const url = $('lab-live-url')?.textContent;
-    if (url) window.open(url, '_blank', 'noopener');
+    if (!url) return;
+    // 新窗口带不了 Authorization 头，把登录态用 lab_token 传过去（服务端会
+    // 顺手种 Cookie，后续页面内跳转就不会再掉登录）
+    const sep = url.includes('?') ? '&' : '?';
+    const token = encodeURIComponent(getToken() || '');
+    window.open(`${url}${sep}lab_token=${token}`, '_blank', 'noopener');
   });
 
   $('lab-live-links')?.addEventListener('click', (ev) => {

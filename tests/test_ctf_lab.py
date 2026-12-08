@@ -836,3 +836,27 @@ def test_injection_detectors_pass_auth_headers_through():
     for cls in (SQLiDetector, ReflectedXSSDetector):
         source = inspect.getsource(cls.detect)
         assert "context.headers" in source, f"{cls.name} 没有透传认证头"
+
+
+def test_lab_accepts_cookie_and_query_token():
+    """浏览器地址栏打开 /lab/ 带不了 Authorization 头，得认 Cookie 和 query 令牌。
+
+    这是「打开」按钮能用的前提：只认 Bearer 的话，新窗口永远是 401。
+    """
+    client = _client()
+    headers = _auth_headers(client)
+    token = headers["Authorization"].split(" ", 1)[1]
+
+    resp = client.get(f"/lab/sqli-login/login?lab_token={token}")
+    assert resp.status_code == 200
+    # 从地址栏进来顺手种 Cookie，页面内跳转才不掉登录态
+    assert "vs_token" in (resp.headers.get("set-cookie") or "")
+
+    resp = client.get("/lab/sqli-login/", cookies={"vs_token": token})
+    assert resp.status_code == 200
+
+
+def test_lab_rejects_bad_tokens():
+    client = _client()
+    assert client.get("/lab/sqli-login/?lab_token=not-a-token").status_code == 401
+    assert client.get("/lab/sqli-login/", cookies={"vs_token": "nope"}).status_code == 401
