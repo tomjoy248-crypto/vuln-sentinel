@@ -82,6 +82,7 @@ sudo python scripts/oast_server.py --domain oast.example.com --ip <服务器IP>
 - `PUBLIC_DEMO_ENABLED` 默认关闭，如需公开演示请明确开启。
 
 ## 相关文件
+- [功能清单（v12.3.2）](docs/FEATURE_LIST.md)
 - [安全策略](SECURITY.md)
 - [生产部署指南](docs/deployment.md)
 - [批量授权资产回归（`--check-targets`）](docs/BATCH_TARGET_AUDIT.md)
