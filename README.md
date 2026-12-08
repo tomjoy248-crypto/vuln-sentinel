@@ -5,7 +5,7 @@
 > 面向中小团队的安全体检与修复交付工具。真实证据、可复测结果、误报分层，报告可直接交付。
 
 ![CI](https://github.com/tomjoy248-crypto/vuln-sentinel/actions/workflows/ci.yml/badge.svg)
-![版本](https://img.shields.io/badge/版本-12.3.4-blue)
+![版本](https://img.shields.io/badge/版本-12.3.5-blue)
 ![许可证](https://img.shields.io/badge/许可证-MIT-green)
 ![平台](https://img.shields.io/badge/平台-Windows%20%7C%20macOS%20%7C%20Docker-lightgrey)
 [![下载](https://img.shields.io/badge/下载-最新版本-2ea44f)](https://github.com/tomjoy248-crypto/vuln-sentinel/releases/latest)
@@ -82,7 +82,7 @@ sudo python scripts/oast_server.py --domain oast.example.com --ip <服务器IP>
 - `PUBLIC_DEMO_ENABLED` 默认关闭，如需公开演示请明确开启。
 
 ## 相关文件
-- [功能清单（v12.3.4）](docs/FEATURE_LIST.md)
+- [功能清单（v12.3.5）](docs/FEATURE_LIST.md)
 - [安全策略](SECURITY.md)
 - [生产部署指南](docs/deployment.md)
 - [批量授权资产回归（`--check-targets`）](docs/BATCH_TARGET_AUDIT.md)

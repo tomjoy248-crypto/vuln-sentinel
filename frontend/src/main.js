@@ -346,16 +346,24 @@ function authHeaders() {
 
 // 首页 hero 区的版本号：模板里不再写死，改读后端 /api/version。
 // 写死过的后果是界面显示 12.0.1、安装包是 12.3.1，给人「装错了」的错觉。
-function syncHeroVersion() {
+function syncHeroVersion(attempt) {
+  let tries = attempt || 0;
   let el = safeGetElement('home-hero-version');
   if (!el) return;
   fetch(API_BASE + '/api/version')
     .then(function(resp) { return resp.ok ? resp.json() : null; })
     .then(function(data) {
       let version = data && (data.version || data.data && data.data.version);
-      if (version) el.textContent = 'Version ' + version;
+      if (version) {
+        el.textContent = 'Version ' + version;
+        return;
+      }
+      throw new Error('no version in response');
     })
-    .catch(function() { /* 后端没起来时保留占位符，不弹错 */ });
+    .catch(function() {
+      // 桌面端 sidecar 比窗口慢启动，只试一次会永远停在 “Version —”
+      if (tries < 6) setTimeout(function() { syncHeroVersion(tries + 1); }, 1200);
+    });
 }
 
 function authFetch(url, options) {
@@ -677,8 +685,11 @@ function navigateTo(page) {
   if (page === 'lab') initLab();
   // 首页统计此前只在点「扫描」时刷新，切回首页永远是初始的 “-”
   if (page === 'home' && typeof window.loadDashboard === 'function') window.loadDashboard();
-  // 统计是活的（扫描/修复后会变），每次进「我的」都重新拉一遍
-  if (page === 'profile' && typeof window.updateProfileStats === 'function') window.updateProfileStats();
+  // 统计与额度是活的（扫描/修复/购买后会变），每次进「我的」都重新拉一遍
+  if (page === 'profile') {
+    if (typeof window.updateProfileStats === 'function') window.updateProfileStats();
+    if (typeof updateUserCredits === 'function') updateUserCredits();
+  }
   if (page === 'audit' && typeof window.fillAuditTargetFromScan === 'function') window.fillAuditTargetFromScan();
   } catch (e) {
     console.error('navigateTo error:', e);
