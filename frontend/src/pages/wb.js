@@ -84,8 +84,11 @@ async function loadSessions() {
       const item = document.createElement('div');
       item.className = 'wb-session-item' + (s.id === currentSessionId ? ' active' : '');
       const title = escapeHtml(s.title || '新对话');
-      const last = s.last_msg ? escapeHtml((s.last_msg || '').slice(0, 22)) : '';
-      item.innerHTML = '<div>' + title + '</div><div class="wb-sess-meta"><span>' + last + '</span><span class="wb-sess-del" data-id="' + s.id + '" title="删除">✕</span></div>';
+      const titleRaw = (s.title || '新对话').trim();
+      const lastRaw = (s.last_msg || '').trim();
+      // 会话标题取首条消息，last_msg 往往也是它——重复显示等于白占一行
+      const last = lastRaw && lastRaw !== titleRaw ? escapeHtml(lastRaw.slice(0, 22)) : '';
+      item.innerHTML = '<div class="wb-sess-title" title="' + title + '">' + title + '</div><div class="wb-sess-meta"><span>' + last + '</span><span class="wb-sess-del" data-id="' + s.id + '" title="删除">✕</span></div>';
       item.addEventListener('click', (e) => {
         if (e.target.classList.contains('wb-sess-del')) {
           e.stopPropagation();

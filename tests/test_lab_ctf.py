@@ -111,6 +111,45 @@ async def test_all_challenges_are_solvable():
 
 
 @pytest.mark.asyncio
+async def test_selecting_every_finding_always_scores_full_marks():
+    """把扫描结果全勾上必须满分。
+
+    前端早前用 "type|name" 拼字符串塞进内联 onchange，名字带单引号的发现
+    （如 ``Cookie 'sid' 安全属性不足``）勾不上，综合关勾满也只有 92 分。
+    这条从后端口径锁住"答案齐了就该满分"，配合前端 lab.test.js 防回归。
+    """
+    for c in CHALLENGES:
+        result = await scan_challenge(c.id)
+        guesses = [
+            {"type": f.get("type", ""), "name": f.get("name", "")}
+            for f in result["findings"]
+        ]
+        graded = await scan_challenge(c.id, guesses=guesses)
+        player = graded["player"]
+        assert player["score"] == 100, (
+            f"{c.id} 勾满仅得 {player['score']} 分，漏报 {player['missed_items']}"
+        )
+        assert player["wrong"] == 0, f"{c.id} 报错了 {player['wrong_items']}"
+
+
+@pytest.mark.asyncio
+async def test_findings_with_quotes_are_gradeable():
+    """名字里带引号的发现也要能精确判分（前端曾因此点不动勾选框）。"""
+    tricky = []
+    for c in CHALLENGES:
+        result = await scan_challenge(c.id)
+        tricky += [(c.id, f) for f in result["findings"] if "'" in (f.get("name") or "")]
+    assert tricky, "至少应有关卡覆盖带引号的发现名，否则这条测试失去意义"
+    for challenge_id, finding in tricky:
+        graded = await scan_challenge(
+            challenge_id,
+            guesses=[{"type": finding["type"], "name": finding["name"]}],
+        )
+        assert graded["player"]["correct"] == 1, finding["name"]
+        assert graded["player"]["wrong"] == 0, finding["name"]
+
+
+@pytest.mark.asyncio
 async def test_tls_challenge_covers_expired_cert_and_weak_protocol():
     """fixture 必须按 ssl_info 检测器的字段契约给值，否则这两条永远检不出来。"""
     c = get_challenge("tls-config")

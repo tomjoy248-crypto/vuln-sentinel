@@ -349,8 +349,11 @@ function updateProfileStats() {
     return;
   }
   authFetch('/api/history?limit=50').then(function(resp) { return resp.json(); }).then(function(data) {
-    let history = data.history || [];
-    let stats = data.stats || { scan_count: history.length, fixed_count: 0 };
+    // 后端统一包了一层 {success, data:{history,stats}, meta}，早前直接读顶层，
+    // 结果扫描次数永远 0、平均分永远 "-"。
+    let payload = (data && data.data) || data || {};
+    let history = payload.history || [];
+    let stats = payload.stats || { scan_count: history.length, fixed_count: 0 };
     let scanCount = document.getElementById('stat-scan-count');
     let avgScore = document.getElementById('stat-avg-score');
     let fixedCount = document.getElementById('stat-fixed-count');

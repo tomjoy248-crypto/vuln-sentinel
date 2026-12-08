@@ -411,7 +411,7 @@ function downloadReport(fmt) {
     authFetch('/api/history?limit=1')
       .then(function(r) { return r.json(); })
       .then(function(data) {
-        let item = (data.history || [])[0];
+        let item = ((data.data || data).history || [])[0];
         if (item && item.id) {
           doDownload(item.id);
         } else {
@@ -3677,7 +3677,7 @@ function shareResult() {
   if (!lastScanResult || !lastScanResult.scan_id) { showToast('当前结果暂不支持分享'); return; }
   // 优先使用后端返回的 share_id（如果 ScanResponse 里带了）
   authFetch('/api/history?limit=1').then(function(r){return r.json();}).then(function(data){
-    let item = (data.history || [])[0];
+    let item = ((data.data || data).history || [])[0];
     if (!item || !item.share_id) { showToast('分享链接生成失败'); return; }
     let url = window.location.origin + '/api/share/' + item.share_id;
     if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -4240,7 +4240,7 @@ function updateHistoryCompareUI() {
 function doHistoryCompare() {
   if (_history对比Selected.length !== 2) { showToast('请选择 2 条记录'); return; }
   authFetch('/api/history?limit=50').then(function(r){return r.json();}).then(function(data){
-    let history = data.history || [];
+    let history = (data.data || data).history || [];
     let a = history[_history对比Selected[0]];
     let b = history[_history对比Selected[1]];
     if (!a || !b) { showToast('记录不存在'); return; }
@@ -4336,7 +4336,7 @@ function renderScanHistory(page) {
   // 从后端加载历史记录
   list.innerHTML = '<p style="text-align:center;color:var(--text-lighter);padding:20px 0">正在读取扫描历史...</p>';
   authFetch('/api/history?limit=50').then(function(resp) { return resp.json(); }).then(function(data) {
-    let history = data.history || [];
+    let history = (data.data || data).history || [];
     if (history.length === 0) {
       list.innerHTML = '<div style="text-align:center;color:var(--text-lighter);padding:30px 0"><div style="font-size:13px">暂无扫描记录</div><div style="font-size:12px;margin-top:6px">点首页「开始体检」试试</div><div style="margin-top:12px"><button class="fixer-btn primary" onclick="navigateTo(\'scan\')">开始体检</button></div></div>';
       safeSetDisplay('history-pagination', 'none');
@@ -4393,7 +4393,7 @@ function renderScanHistory(page) {
 function restoreScanFromHistory(index) {
   // 从后端重新获取历史记录详情
   authFetch('/api/history?limit=50').then(function(resp) { return resp.json(); }).then(function(data) {
-    let history = data.history || [];
+    let history = (data.data || data).history || [];
     if (!history[index]) return;
     let h = history[index];
     // 重新扫描该 URL 获取最新数据
@@ -4415,18 +4415,21 @@ function updateProfileStats() {
     return;
   }
   authFetch('/api/history?limit=50').then(function(resp) { return resp.json(); }).then(function(data) {
-    let history = data.history || [];
-    let stats = data.stats || { scan_count: history.length, fixed_count: 0 };
+    // 后端统一包了一层 {success, data:{history,stats}, meta}。早前直接读顶层，
+    // 结果扫描次数永远是 0、平均分永远是 "-"。
+    let payload = (data && data.data) || data || {};
+    let history = payload.history || [];
+    let stats = payload.stats || { scan_count: history.length, fixed_count: 0 };
     let scanCount = document.getElementById('stat-scan-count');
-    let avg评分 = document.getElementById('stat-avg-score');
+    let avgEl = document.getElementById('stat-avg-score');
     let fixedCount = document.getElementById('stat-fixed-count');
     if (scanCount) scanCount.textContent = stats.scan_count || history.length;
-    if (avg评分) {
+    if (avgEl) {
       if (history.length === 0) {
-        avg评分.textContent = '-';
+        avgEl.textContent = '-';
       } else {
         let sum = history.reduce(function(a, b) { return a + (b.score || 0); }, 0);
-        avg评分.textContent = Math.round(sum / history.length);
+        avgEl.textContent = Math.round(sum / history.length);
       }
     }
     // 已修复数：取后端真实统计（同 URL 的相邻两次扫描 diff 累计）

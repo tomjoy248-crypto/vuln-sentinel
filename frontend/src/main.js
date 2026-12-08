@@ -675,6 +675,10 @@ function navigateTo(page) {
   if (page === 'wb') initWb();
   if (page === 'surface') initSurface();
   if (page === 'lab') initLab();
+  // 首页统计此前只在点「扫描」时刷新，切回首页永远是初始的 “-”
+  if (page === 'home' && typeof window.loadDashboard === 'function') window.loadDashboard();
+  // 统计是活的（扫描/修复后会变），每次进「我的」都重新拉一遍
+  if (page === 'profile' && typeof window.updateProfileStats === 'function') window.updateProfileStats();
   if (page === 'audit' && typeof window.fillAuditTargetFromScan === 'function') window.fillAuditTargetFromScan();
   } catch (e) {
     console.error('navigateTo error:', e);
@@ -2462,6 +2466,8 @@ runWhenDomReady(function() {
 
   try { updateProfileStats(); } catch(e) { console.warn('updateProfileStats error:', e); }
   try { updateAuthUI(); } catch(e) { console.warn('updateAuthUI error:', e); }
+  // 启动就拉一次首页数据，别让统计卡停在占位符
+  try { if (typeof window.loadDashboard === 'function') window.loadDashboard(); } catch(e) { console.warn('loadDashboard error:', e); }
   try { renderAIConfig(); } catch(e) { console.warn('renderAIConfig error:', e); }
   // 恢复 notify 开关状态
   try {

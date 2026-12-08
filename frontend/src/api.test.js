@@ -18,6 +18,45 @@ describe('authFetch', () => {
     await expect(authFetch('/api/login', { method: 'POST', body: '{}' })).rejects.toThrow('无法连接扫描服务，请确认本地后端已启动');
     expect(fetchMock.mock.calls.length).toBeGreaterThan(1);
   });
+
+  it('skips a base that answers with a static HTML page', async () => {
+    // 静态服务器把 /api/xxx 兜成 index.html 是最常见的假成功：
+    // 200 + text/html，不能当成后端响应直接返回。
+    const html = () => new Response('<!DOCTYPE html><html></html>', {
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    });
+    const json = () => new Response(JSON.stringify({ version: '9.9.9' }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+    const seen = [];
+    const fetchMock = vi.fn((url) => {
+      seen.push(String(url));
+      return Promise.resolve(String(url).startsWith('http://127.0.0.1:8011') ? json() : html());
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const resp = await authFetch('/api/version');
+    const body = await resp.json();
+    expect(body.version).toBe('9.9.9');
+    expect(seen.some((u) => u.startsWith('http://127.0.0.1:8011'))).toBe(true);
+  });
+
+  it('skips a base that returns 5xx for a GET', async () => {
+    const fail = () => new Response('', { status: 500 });
+    const json = () => new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+    const fetchMock = vi.fn((url) =>
+      Promise.resolve(String(url).startsWith('http://127.0.0.1:8011') ? json() : fail())
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const resp = await authFetch('/api/version');
+    expect(await resp.json()).toEqual({ ok: true });
+  });
 });
 
 describe('parseJsonResponse', () => {

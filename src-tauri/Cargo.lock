@@ -3636,7 +3636,7 @@ dependencies = [
 
 [[package]]
 name = "vuln-sentinel-desktop"
-version = "12.3.3"
+version = "12.3.4"
 dependencies = [
  "serde",
  "serde_json",

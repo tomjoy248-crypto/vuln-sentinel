@@ -118,14 +118,27 @@ export async function authFetch(url, options = {}) {
 
   let lastResponse = null;
   let lastError = null;
+  const retryable = requestCandidates.length > 1;
+  const method = String(options.method || 'GET').toUpperCase();
   for (const requestUrl of requestCandidates) {
     let attempt = 0;
     while (attempt < 2) {
       try {
         const resp = await fetch(requestUrl, options);
         lastResponse = resp;
-        if (resp.status === 404 && requestCandidates.length > 1) {
+        // 候选 base 只是在猜后端在哪。首个候选被静态页或网关兜住时（404/5xx/
+        // 直接回了 HTML），必须继续试下一个，否则整站会静默拿空数据。
+        if (retryable && resp.status === 404) {
           break;
+        }
+        if (retryable && resp.status >= 500 && method === 'GET') {
+          break;
+        }
+        if (retryable && resp.ok) {
+          const ctype = (resp.headers.get('content-type') || '').toLowerCase();
+          if (ctype.includes('text/html')) {
+            break;
+          }
         }
         if (resp.status === 401 && !skipAuthExpiry) {
           removeToken();

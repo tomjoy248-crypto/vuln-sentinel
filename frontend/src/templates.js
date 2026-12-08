@@ -983,9 +983,9 @@ export const APP_TEMPLATE = `</head>
 
   <div class="workbench-header">
 
-    <h1 class="workbench-title">设置</h1>
+    <h1 class="workbench-title">我的</h1>
 
-    <span class="workbench-subtitle">账号、主题与系统配置</span>
+    <span class="workbench-subtitle">账号、额度与系统配置</span>
 
   </div>
 
@@ -1257,6 +1257,8 @@ export const APP_TEMPLATE = `</head>
 
   <div class="settings-group">
 
+    <div class="settings-group-title">扫描与成果</div>
+
     <div class="settings-row" onclick="showProfileTab('history')">
 
       <span>扫描历史</span>
@@ -1273,6 +1275,12 @@ export const APP_TEMPLATE = `</head>
 
     </div>
 
+  </div>
+
+  <div class="settings-group">
+
+    <div class="settings-group-title">监控与告警</div>
+
     <div class="settings-row" onclick="showProfileTab('monitor')">
 
       <span>监控目标</span>
@@ -1288,6 +1296,12 @@ export const APP_TEMPLATE = `</head>
       <span class="settings-arrow">&#x203A;</span>
 
     </div>
+
+  </div>
+
+  <div class="settings-group">
+
+    <div class="settings-group-title">额度与资产</div>
 
     <div class="settings-row" onclick="showProfileTab('credits')">
 
@@ -1312,6 +1326,12 @@ export const APP_TEMPLATE = `</head>
       <span class="settings-arrow">&#x203A;</span>
 
     </div>
+
+  </div>
+
+  <div class="settings-group">
+
+    <div class="settings-group-title">系统与配置</div>
 
     <div class="settings-row" onclick="showProfileTab('settings')">
 
@@ -1982,7 +2002,8 @@ export const APP_TEMPLATE = `</head>
     .wb-session-item{padding:10px 12px;border-radius:6px;cursor:pointer;margin-bottom:4px;font-size:13px;color:#cbd5e1;word-break:break-all}
     .wb-session-item:hover{background:rgba(255,255,255,.05)}
     .wb-session-item.active{background:rgba(75,110,175,.25);color:#fff}
-    .wb-session-item .wb-sess-meta{font-size:11px;color:#64748b;margin-top:3px;display:flex;justify-content:space-between}
+    .wb-sess-title{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}
+    .wb-session-item .wb-sess-meta{font-size:11px;color:#64748b;margin-top:3px;display:flex;justify-content:space-between;gap:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .wb-session-item .wb-sess-del{opacity:0;color:#f87171}
     .wb-session-item:hover .wb-sess-del{opacity:1}
     .wb-tip{padding:10px 12px;font-size:11px;color:#64748b;border-top:1px solid rgba(255,255,255,.06)}
@@ -2095,7 +2116,12 @@ export const APP_TEMPLATE = `</head>
     每关是一个内置靶站。你先扫描取证、勾出认为真实存在的漏洞，再提交判分；
     还可以应用修复后复测，验证漏洞确实消失。靶场使用本地构造数据，不对外扫描。
   </div>
-  <div class="lab-progress" id="lab-progress">进度载入中…</div>
+  <div class="lab-overview">
+    <span class="lab-overview-label">已通关 <b id="lab-done">0/0</b></span>
+    <div class="lab-prog"><div class="lab-prog-fill" id="lab-prog-fill"></div></div>
+    <span class="lab-overview-stat">平均分 <b id="lab-avg">0</b></span>
+    <span class="lab-overview-hint" id="lab-overview-hint">勾满全部真实发现即满分</span>
+  </div>
   <div class="lab-layout">
     <div class="lab-side">
       <div class="lab-side-head">
@@ -2105,17 +2131,21 @@ export const APP_TEMPLATE = `</head>
       <div id="lab-list" class="lab-list"></div>
     </div>
     <div class="lab-main">
-      <p class="lab-desc" id="lab-desc"></p>
+      <div class="lab-head">
+        <h2 class="lab-current-title" id="lab-current-title">选择关卡</h2>
+        <span class="lab-current-cat" id="lab-current-cat"></span>
+      </div>
+      <p class="lab-desc" id="lab-desc">从左侧选一关开始。</p>
       <div class="lab-actions">
         <button class="lab-btn primary" id="lab-scan-btn" onclick="window.labScan && window.labScan()">开始扫描</button>
         <button class="lab-btn" id="lab-submit-btn" onclick="window.labSubmit && window.labSubmit()" disabled>提交答案</button>
         <button class="lab-btn" id="lab-fix-btn" onclick="window.labFix && window.labFix()">验证修复</button>
       </div>
-      <div class="lab-status" id="lab-status">选择关卡后开始。</div>
+      <div class="lab-status" id="lab-status">选好关卡后点「开始扫描」。</div>
       <h3 class="lab-subtitle">检测器发现（勾出你认为真实的）</h3>
       <div id="lab-findings" class="lab-findings"></div>
       <h3 class="lab-subtitle">判分与讲解</h3>
-      <div id="lab-result" class="lab-result"><p class="lab-empty">提交答案后显示。</p></div>
+      <div id="lab-result" class="lab-result"><p class="lab-empty">提交答案后显示得分、漏报误报与要点讲解。</p></div>
     </div>
   </div>
 </div>
