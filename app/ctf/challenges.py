@@ -9,10 +9,11 @@ from typing import Any
 
 from app.ctf.levels_a import LEVELS_A
 from app.ctf.levels_b import LEVELS_B
+from app.ctf.levels_c import LEVELS_C
 from app.ctf.model import Challenge, Lab
 from app.ctf.sandbox import VirtualFS
 
-CHALLENGES: tuple[Challenge, ...] = LEVELS_A + LEVELS_B
+CHALLENGES: tuple[Challenge, ...] = LEVELS_A + LEVELS_B + LEVELS_C
 
 _INDEX: dict[str, Challenge] = {c.id: c for c in CHALLENGES}
 

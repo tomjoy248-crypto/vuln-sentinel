@@ -1,5 +1,57 @@
 # 更新日志
 
+## [12.5.0] - 2026-12-08
+
+### 新增 - 靶场扩到 18 关（新增反序列化、NoSQL 注入、批量赋值、令牌伪造）
+
+上一版把靶场换成真 CTF 后共 14 关，少了「反序列化 / 对象注入」这条最经典的洞，
+注入类也只有 SQL。这版补四关，判分仍然只看 flag。
+
+- **`php-object-inject`（反序列化 / 对象注入）**：偏好设置存在 Cookie `profile` 里，
+  内容是 base64 后的 PHP 序列化串。站点源码里留了调试类 `Diag`，`__wakeup` 会执行
+  `cmd` 属性。玩家要 base64 解码看结构 → 顺着首页注释找到 `/src/Profile.php` →
+  构造 `O:4:"Diag":1:{s:3:"cmd";s:19:"cat secret/flag.txt";}` → 编码后塞回 Cookie。
+  顺带能学到 PHP 序列化里 `s:N` 的长度必须精确（写错会给出可读报错）。
+- **`nosql-inject`（NoSQL 注入）**：`/api/v2/login` 把整个 JSON 请求体当查询条件，
+  客户端塞 `{"$ne": null}` 就让条件恒真，把 admin 文档一起查出来。支持 `$ne` /
+  `$eq` / `$regex` 三种操作符。
+- **`mass-assignment`（批量赋值提权）**：`PATCH /api/users/me` 把请求体整体 merge 进
+  用户记录，只挡了 `id` 与 `username`，`role` 漏掉了——提交 `{"role":"admin"}` 即成管理员。
+- **`reset-token`（重置令牌可预测）**：找回密码令牌是 `base64(用户名:固定盐)`，
+  拿到 alice 的令牌就能反推并伪造 admin 的；服务端只校验格式不校验归属。
+
+配套：
+- 新增 `app/ctf/phpser.py`——约 170 行的 PHP 序列化解析器，支持
+  `N/b/i/d/s/a/O` 七种 token，字符串按声明长度严格切片。
+- 新增 `app/ctf/handlers_deser.py`、`app/ctf/handlers_misc.py`、`app/ctf/levels_c.py`。
+- 反序列化的 gadget 执行面接的是**同一个玩具 shell**：`rm -rf /` 只会得到
+  `command not found`，读不到真实磁盘、不起进程。
+
+### 新增 - 靶场页自带编码工具
+
+构造 payload 需要 base64（Cookie、JWT、重置令牌）和 URL 编码，以前得切到外部站点算。
+现在靶场页「响应」与「提交 flag」之间加了可折叠的编码面板：Base64 编码/解码、
+URL 编码/解码，按 UTF-8 处理中文。
+
+### 修复 - 前端副标题写死「14 关」
+
+关卡数会继续加，页面副标题与「已通关 x/14」不再硬编码：副标题改为描述性文案，
+进度数字改为由接口返回的 total 填充。开发态 `frontend/dist` 曾因版本升级后未重建而
+停留在旧版本号，导致 `test_index_html_served` 失败，本版重新构建并同步 `static/`。
+
+### 测试
+- 后端 `tests/test_ctf_lab.py` 从 58 例增到 80 例：新增 4 条标准解法、起始请求不泄题、
+  序列化长度报错、gadget 不出沙箱、未知类报错、NoSQL 正常凭据仍被拒 / `$regex` 也绕过 /
+  非 JSON 拒绝、批量赋值保护 `id`/`username`、令牌只对本人发 / 乱写令牌 403 /
+  alice 令牌不越权 / 令牌可预测性。
+- 全量后端 `1612 passed, 4 skipped`；前端 `112 passed`（含编码工具 3 例）。
+
+### 验证
+- 真实服务（uvicorn + 全新 DB）走 HTTP 打满 18 关，`submit` 全 `correct=true`，进度 18/18。
+- 真实浏览器（Edge headless + CDP）：18 关按 15 个分类分组渲染；用页面自带编码工具把
+  payload 编码后打穿反序列化关，进度 2/18，截图 `.audit/lab-18-e2e.png`。
+
+
 ## [12.4.1] - 2026-12-08
 
 ### 修复 - 「提交」按钮被右下角悬浮球压住

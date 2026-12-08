@@ -2110,7 +2110,7 @@ export const APP_TEMPLATE = `</head>
 <div class="page" id="page-lab">
   <div class="workbench-header">
     <h1 class="workbench-title">CTF 靶场</h1>
-    <span class="workbench-subtitle">14 关真漏洞，自己改参数试 payload，拿到 flag 才算过</span>
+    <span class="workbench-subtitle">真漏洞靶站：自己改参数试 payload，拿到 flag 才算过</span>
   </div>
   <div class="lab-intro">
     每关是一个跑在本地的虚拟靶站。请求由你用真实语法构造，服务端也用真实解析器处理
@@ -2118,7 +2118,7 @@ export const APP_TEMPLATE = `</head>
     虚拟层——不会读写你的磁盘，也不会发起任何对外连接。
   </div>
   <div class="lab-overview">
-    <span class="lab-overview-label">已通关 <b id="lab-done">0/14</b></span>
+    <span class="lab-overview-label">已通关 <b id="lab-done">--</b></span>
     <div class="lab-prog"><div class="lab-prog-fill" id="lab-prog-fill"></div></div>
     <span class="lab-overview-stat">已覆盖 <b id="lab-cats">0</b> 类漏洞</span>
   </div>
@@ -2164,6 +2164,21 @@ export const APP_TEMPLATE = `</head>
         <div class="lab-resp-head"><span id="lab-resp-status">未发送</span></div>
         <pre id="lab-resp-body" class="lab-resp-body placeholder">点「发送」看靶站怎么回你。</pre>
       </div>
+
+      <details class="lab-tool" id="lab-tool">
+        <summary>编码工具（Base64 / URL）——构造 payload 用</summary>
+        <div class="lab-tool-body">
+          <textarea id="lab-tool-input" class="lab-textarea" spellcheck="false" rows="3"
+            placeholder="把要编码或解码的内容贴进来"></textarea>
+          <div class="lab-tool-btns">
+            <button class="lab-btn" id="lab-b64-enc">Base64 编码</button>
+            <button class="lab-btn" id="lab-b64-dec">Base64 解码</button>
+            <button class="lab-btn" id="lab-url-enc">URL 编码</button>
+            <button class="lab-btn" id="lab-url-dec">URL 解码</button>
+          </div>
+          <pre id="lab-tool-output" class="lab-tool-output placeholder">结果会显示在这里。</pre>
+        </div>
+      </details>
 
       <div class="lab-section-title">提交 flag</div>
       <div class="lab-flag-bar">

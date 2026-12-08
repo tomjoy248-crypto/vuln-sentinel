@@ -54,6 +54,11 @@ export function init() {
   $('lab-hint-btn')?.addEventListener('click', nextHint);
   $('lab-reset')?.addEventListener('click', resetTarget);
 
+  $('lab-b64-enc')?.addEventListener('click', () => runTool('b64-enc'));
+  $('lab-b64-dec')?.addEventListener('click', () => runTool('b64-dec'));
+  $('lab-url-enc')?.addEventListener('click', () => runTool('url-enc'));
+  $('lab-url-dec')?.addEventListener('click', () => runTool('url-dec'));
+
   $('lab-path')?.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter') sendRequest();
   });
@@ -241,6 +246,52 @@ function renderResponse(data) {
     });
   } else {
     setStatus('看看响应内容，flag 还没出来。');
+  }
+}
+
+// ---------------------------------------------------------------- 编码工具
+
+function utf8ToB64(text) {
+  const bytes = new TextEncoder().encode(text);
+  let bin = '';
+  bytes.forEach((b) => {
+    bin += String.fromCharCode(b);
+  });
+  return btoa(bin);
+}
+
+function b64ToUtf8(text) {
+  const bin = atob(String(text).replace(/\s+/g, ''));
+  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+const TOOL_OPS = {
+  'b64-enc': (text) => utf8ToB64(text),
+  'b64-dec': (text) => b64ToUtf8(text),
+  'url-enc': (text) => encodeURIComponent(text),
+  'url-dec': (text) => decodeURIComponent(text),
+};
+
+function runTool(kind) {
+  const out = $('lab-tool-output');
+  const input = $('lab-tool-input');
+  if (!out || !input) return;
+  const text = input.value || '';
+  if (!text.trim()) {
+    out.classList.add('placeholder');
+    out.textContent = '先把内容贴到上面的输入框。';
+    return;
+  }
+  try {
+    const result = TOOL_OPS[kind](text);
+    out.classList.remove('placeholder');
+    out.textContent = result;
+    setStatus('转换好了，直接复制结果用。', 'ok');
+  } catch (e) {
+    out.classList.remove('placeholder');
+    out.textContent = '转换失败：' + (e.message || '输入格式不对');
+    setStatus('转换失败，检查一下输入。', 'bad');
   }
 }
 

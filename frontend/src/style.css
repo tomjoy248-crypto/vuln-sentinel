@@ -3076,3 +3076,13 @@ color: #bbbbbb;
   .lab-req-grid { grid-template-columns: 1fr; }
   .lab-main { padding-right: 0; }
 }
+
+/* ---------- 靶场：编码工具 ---------- */
+.lab-tool { margin: 6px 0 4px; border: 1px solid var(--border); border-radius: 2px; background: var(--bg-card); }
+.lab-tool > summary { padding: 9px 12px; font-size: 12px; color: var(--text-secondary); cursor: pointer; user-select: none; }
+.lab-tool > summary:hover { color: var(--text); }
+.lab-tool[open] > summary { border-bottom: 1px solid var(--border-light); color: var(--text); font-weight: 600; }
+.lab-tool-body { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+.lab-tool-btns { display: flex; gap: 7px; flex-wrap: wrap; }
+.lab-tool-output { margin: 0; padding: 9px 11px; max-height: 180px; overflow: auto; background: var(--code-bg); border: 1px solid var(--border-light); border-radius: 2px; font-family: var(--font); font-size: 12px; line-height: 1.6; color: var(--text); white-space: pre-wrap; word-break: break-all; }
+.lab-tool-output.placeholder { color: var(--text-lighter); }

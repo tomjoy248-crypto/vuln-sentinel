@@ -62,7 +62,13 @@ function mountDom() {
     <div id="lab-result"></div>
     <b id="lab-done"></b>
     <div id="lab-prog-fill"></div>
-    <b id="lab-cats"></b>`;
+    <b id="lab-cats"></b>
+    <textarea id="lab-tool-input"></textarea>
+    <button id="lab-b64-enc"></button>
+    <button id="lab-b64-dec"></button>
+    <button id="lab-url-enc"></button>
+    <button id="lab-url-dec"></button>
+    <pre id="lab-tool-output"></pre>`;
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -202,6 +208,44 @@ describe('CTF 靶场页', () => {
     await lab.submit();
     expect(mocks.apiPost).not.toHaveBeenCalled();
     expect(document.getElementById('lab-status').textContent).toContain('先把 flag');
+  });
+
+  it('编码工具能算 base64，构造 payload 不用外部工具', async () => {
+    await loadLab();
+    const input = document.getElementById('lab-tool-input');
+    const out = document.getElementById('lab-tool-output');
+
+    input.value = 'admin:lab-2026';
+    document.getElementById('lab-b64-enc').click();
+    expect(out.textContent).toBe('YWRtaW46bGFiLTIwMjY=');
+
+    input.value = 'YWRtaW46bGFiLTIwMjY=';
+    document.getElementById('lab-b64-dec').click();
+    expect(out.textContent).toBe('admin:lab-2026');
+  });
+
+  it('编码工具能处理中文与 URL 编码', async () => {
+    await loadLab();
+    const input = document.getElementById('lab-tool-input');
+    const out = document.getElementById('lab-tool-output');
+
+    input.value = '小林';
+    document.getElementById('lab-b64-enc').click();
+    const encoded = out.textContent;
+    input.value = encoded;
+    document.getElementById('lab-b64-dec').click();
+    expect(out.textContent).toBe('小林');
+
+    input.value = 'a b&c';
+    document.getElementById('lab-url-enc').click();
+    expect(out.textContent).toBe('a%20b%26c');
+  });
+
+  it('编码工具遇到非法 base64 给提示而不是崩', async () => {
+    await loadLab();
+    document.getElementById('lab-tool-input').value = '!!!!';
+    document.getElementById('lab-b64-dec').click();
+    expect(document.getElementById('lab-tool-output').textContent).toContain('转换失败');
   });
 
   it('提示按层展开，越界后按钮禁用', async () => {
