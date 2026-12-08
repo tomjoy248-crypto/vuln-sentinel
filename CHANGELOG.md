@@ -4,7 +4,8 @@
 
 ### 验收 - 自动兼容重启真机链路全通
 - CI run 47977103138 全绿：Windows 安装包 50,369,590 B，SHA256 `6CBE1ED9B5314303393E561107745088191AE8AB8BDFD4E684375C23A64BBA23`，与 CI 校验报告一致。
-- 本机全新安装后跑 `scripts/dev_verify_autorelaunch.py`：21 秒看门狗写标记 → 壳日志确认自动以 `--no-sandbox` 重启 → CDP 页面 `http://tauri.localhost/`、标题 `Vuln Sentinel 12.3.2` → 首页文本含 `Version 12.3.2` → 后端 `/api/version` 返回 12.3.2、`GET /api/config` 出现 → 页面截图白像素 0%。
+- 正式 Release 资产是 tag push 触发的**独立一次构建**：50,370,434 B，SHA256 `ABC61EF2684515C119B40FF70AD392DEC7F7718BC2F30435BE36C2F8728D89E9`，与 CI 产物字节不同属正常。该正式资产也单独下载并跑完了下面的真机验收，同样全通过。
+- 本机全新安装后跑 `scripts/dev_verify_autorelaunch.py`：约 21 秒看门狗写标记 → 壳日志确认自动以 `--no-sandbox` 重启 → CDP 页面 `http://tauri.localhost/`、标题 `Vuln Sentinel 12.3.2` → 首页文本含 `Version 12.3.2` → 后端 `/api/version` 返回 12.3.2、`GET /api/config` 出现 → 页面截图白像素 0%。
 - 截图走 CDP `Page.captureScreenshot` 抓页面本身；屏幕截图会被别的窗口盖住，不能当渲染证据。
 
 ### 修复 - 白屏真因定位：WebView2 渲染进程被安全软件拦下，壳加自动兜底与原生提示
