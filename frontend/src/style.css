@@ -3006,7 +3006,9 @@ color: #bbbbbb;
 .lab-ch-state { flex-shrink: 0; min-width: 46px; text-align: right; font-size: 11px; font-family: var(--font); color: var(--success); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .lab-ch-state.todo { color: var(--text-lighter); }
 
-.lab-main { flex: 1; min-width: 340px; }
+.lab-main { flex: 1; min-width: 340px; /* 右下角有固定的「规则顾问」悬浮球（.ai-fab，right:20px / bottom:80px），
+   主区留出右侧空档，避免「发送」「提交」这类按钮被压在球下面点不到 */
+ padding-right: 56px; }
 .lab-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 7px; }
 .lab-current-title { font-size: 17px; font-weight: 700; margin: 0; line-height: 1.3; }
 .lab-current-cat { font-size: 11.5px; color: var(--text-lighter); padding: 1px 6px; border: 1px solid var(--border-light); border-radius: 2px; }
@@ -3072,4 +3074,5 @@ color: #bbbbbb;
 
 @media (max-width: 900px) {
   .lab-req-grid { grid-template-columns: 1fr; }
+  .lab-main { padding-right: 0; }
 }
