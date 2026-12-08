@@ -15,7 +15,6 @@ payload，用「基线里没有、注入后出现」的数据库报错做判据�
 from __future__ import annotations
 
 import json
-from typing import Any
 from urllib.parse import parse_qsl, urlencode
 
 import httpx

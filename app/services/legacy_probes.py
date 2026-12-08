@@ -61,7 +61,11 @@ def get_httpx_client() -> httpx.AsyncClient:
     return _real()
 
 
-async def detect_ssti(url: str, params: list[str]) -> list[dict]:
+async def detect_ssti(
+    url: str,
+    params: list[str],
+    headers: dict[str, str] | None = None,
+) -> list[dict]:
     """模板注入检测：发送模板表达式，检查响应中是否出现渲染后的唯一标记。"""
     if not params:
         return []
@@ -70,7 +74,9 @@ async def detect_ssti(url: str, params: list[str]) -> list[dict]:
 
     baseline_body = ""
     try:
-        resp = await client.get(url, timeout=10.0, follow_redirects=True, headers=headers)
+        resp = await client.get(
+            url, timeout=10.0, follow_redirects=True, headers=headers
+        )
         baseline_body = _safe_read_body(resp).lower()
     except Exception:
         pass
@@ -86,7 +92,9 @@ async def detect_ssti(url: str, params: list[str]) -> list[dict]:
         for payload in SSTI_PAYLOADS[:4]:
             test_url = _build_test_url(url, param, payload)
             try:
-                resp = await client.get(test_url, timeout=10.0, follow_redirects=True)
+                resp = await client.get(
+                    test_url, timeout=10.0, follow_redirects=True, headers=headers
+                )
                 body = _safe_read_body(resp)
                 body_lower = body.lower()
                 marker = payload_markers.get(payload, "")
