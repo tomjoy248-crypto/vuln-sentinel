@@ -219,12 +219,24 @@ function selectChallenge(id) {
 
 // ---------------------------------------------------------------- 真实地址
 
+// 桌面端页面跑在 WebView2 的虚拟域（tauri.localhost）上，这个地址只有当前进程
+// 能解析，粘进 Burp 必然打不开。这里换成 sidecar 实际监听的本地地址，端口与
+// src-tauri/src/main.rs 里的常量保持一致。
+const BACKEND_LOCAL = 'http://127.0.0.1:8011';
+
+function isDesktopShell(origin) {
+  return /^(tauri|asset):/i.test(origin) || /tauri\.localhost|asset\.localhost/i.test(origin);
+}
+
 function labBase() {
+  let origin = '';
   try {
-    return window.location.origin;
+    origin = window.location.origin || '';
   } catch (e) {
-    return '';
+    origin = '';
   }
+  if (!origin || isDesktopShell(origin)) return BACKEND_LOCAL;
+  return origin;
 }
 
 function liveUrlFor(c) {
@@ -238,11 +250,11 @@ function burpText(c) {
   const starter = c.starter || {};
   const method = String(starter.method || 'GET').toUpperCase();
   const path = String(starter.path || '/');
-  let host = '';
+  let host = '127.0.0.1:8011';
   try {
-    host = window.location.host;
+    host = new URL(labBase()).host || host;
   } catch (e) {
-    host = '127.0.0.1:8099';
+    /* 用默认值 */
   }
   const token = getToken() || '<token>';
   const lines = [`${method} /lab/${c.id}${path === '/' ? '/' : path} HTTP/1.1`, `Host: ${host}`];
