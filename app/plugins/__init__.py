@@ -193,6 +193,10 @@ class ScanContext:
     #: 永远读到空串、永远不产出结果（实测 9 个检测器长期静默）。
     #: ``run_all`` 会在开跑前统一补齐，检测器直接读本字段即可。
     html: str = ""
+    #: 离线模式：检测器只允许读上下文里已有的数据，不得再发任何 HTTP 请求。
+    #: 靶场用本地 fixture 扫描时必须置 True——否则 CORS 探测、过期组件抓脚本
+    #: 会以 ``lab.invalid`` 为起点向外发包，只是恰好解析失败才没造成后果。
+    offline: bool = False
 
     def __post_init__(self) -> None:
         # 统一成大小写不敏感的映射，避免下游混用两种写法取值
@@ -517,6 +521,11 @@ class DetectorRegistry:
         也让「页面正文」有一个语义明确的存放位置。
         """
         if context.html:
+            return
+        if context.offline:
+            # 靶场等离线场景：调用方传进来的 body 就是页面正文，绝不能为了让
+            # 检测器读到 html 而发一个请求——那正是"靶场完全离线"承诺的漏洞。
+            context.html = context.body or ""
             return
         try:
             import httpx

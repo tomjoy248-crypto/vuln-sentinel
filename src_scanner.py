@@ -165,7 +165,11 @@ def _info_leak_finding(
 
 
 async def detect_info_leak_src(
-    url: str, headers: dict | None = None, body: str | None = None, **_kwargs: Any
+    url: str,
+    headers: dict | None = None,
+    body: str | None = None,
+    offline: bool = False,
+    **_kwargs: Any,
 ) -> list[dict[str, Any]]:
     """页面级信息泄露：HTML 注释里的内部痕迹 / 调试堆栈输出。
 
@@ -177,7 +181,7 @@ async def detect_info_leak_src(
     - 调试特征只看真正的堆栈与调试器输出，不看泛化的 "debug" 字样。
     """
     html = body or ""
-    if not html:
+    if not html and not offline:
         html = await _fetch_page(url, headers)
     if not html:
         return []
@@ -452,7 +456,11 @@ _FRONTEND_LIB_RULES: tuple[tuple[str, str, tuple[int, int, int], str, str], ...]
 
 
 async def detect_outdated_components_src(
-    url: str, headers: dict | None = None, body: str | None = None, **_kwargs: Any
+    url: str,
+    headers: dict | None = None,
+    body: str | None = None,
+    offline: bool = False,
+    **_kwargs: Any,
 ) -> list[dict[str, Any]]:
     """检测页面引用的、存在已知漏洞的前端库版本。
 
@@ -464,6 +472,8 @@ async def detect_outdated_components_src(
 
     html = body or ""
     if not html:
+        if offline:
+            return []
         try:
             from main import get_httpx_client
 
@@ -474,7 +484,12 @@ async def detect_outdated_components_src(
             return []
 
     sources: list[str] = [html]
-    assets = re.findall(r"""<script[^>]+src=["']([^"']+)["']""", html, re.IGNORECASE)
+    # 离线模式只判页面本身出现的库版本，不再抓外链脚本（靶场 fixture 场景）。
+    assets = (
+        []
+        if offline
+        else re.findall(r"""<script[^>]+src=["']([^"']+)["']""", html, re.IGNORECASE)
+    )
     if assets:
         try:
             from main import get_httpx_client

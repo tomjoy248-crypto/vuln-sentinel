@@ -4,9 +4,11 @@
 ``run_plugin_scan`` 的 finding 列表——用户在靶场里练的就是线上扫描那套引擎。
 
 设计要点：
-1. **离线快扫**：靶场用 fixture 数据（headers/body/ssl）喂给检测器，不对
-   ``lab.invalid`` 发真实网络请求。临时只启用基于 fixture 的确定性检测器，
-   跑完恢复原状——否则 sensitive_endpoint / backup_exposure 这类会花 15 秒超时。
+1. **真离线快扫**：靶场用 fixture 数据（headers/body/ssl）喂给检测器，并把
+   ``ScanContext.offline`` 置 True，检测引擎内也不允许再发探测请求（CORS
+   Origin 回显、过期组件抓脚本等都会跳过）。临时只启用基于 fixture 的确定性
+   检测器，跑完恢复原状——否则 sensitive_endpoint / backup_exposure 这类会
+   花 15 秒超时。
 2. **预期由检测器定义**：关卡不手写"答案"，而是用一份"漏洞版 fixture"跑一遍
    检测器，把 finding 的 ``(type, name)`` 作为预期。这样检测器升级后答案自动同步，
    不会出现"答案过期、明明报对了却算错"的情况。
@@ -76,12 +78,25 @@ def _fixture(
     body: str = "<html><head><title>靶场</title></head><body><h1>示例站点</h1></body></html>",
     is_https: bool = True,
     has_cert: bool = True,
+    days_to_expire: int = 200,
+    protocols: list[str] | None = None,
 ) -> dict[str, Any]:
+    resolved_protocols = (
+        list(protocols)
+        if protocols is not None
+        else (["TLSv1.2", "TLSv1.3"] if has_cert else [])
+    )
     ssl = {
         "has_cert": has_cert,
         "issuer": "示例 CA" if has_cert else "",
-        "days_to_expire": 200 if has_cert else 0,
-        "protocols": ["TLSv1.2", "TLSv1.3"] if has_cert else [],
+        "days_to_expire": days_to_expire if has_cert else 0,
+        "protocols": resolved_protocols,
+        # ssl_info 检测器认的是 expired / weak 这两个布尔字段。早前 fixture 只给
+        # days_to_expire / protocols，导致"证书过期 + 弱协议"在靶场里永远检不出来。
+        "expired": not has_cert or days_to_expire < 0,
+        "weak": any(
+            p in {"SSLv2", "SSLv3", "TLSv1.0", "TLSv1.1"} for p in resolved_protocols
+        ),
     }
     return {"headers": headers, "body": body, "is_https": is_https, "ssl_info": ssl}
 
@@ -202,6 +217,23 @@ CHALLENGES: tuple[Challenge, ...] = (
         fixed=_fixture(headers=_SECURE_HEADERS, is_https=True, has_cert=True),
     ),
     Challenge(
+        id="tls-config",
+        title="过期证书与老协议",
+        difficulty="进阶",
+        category="传输安全",
+        description="站点开了 HTTPS，但证书早已过期，而且还在用 TLS 1.0 / 1.1。",
+        hint="有 HTTPS 不等于传输安全，还要看证书有效期和协议版本。",
+        lesson="证书过期会让浏览器直接告警并打断信任链；老旧协议可能被降级攻击利用。HTTPS 是起点，不是终点。",
+        vulnerable=_fixture(
+            headers=_SECURE_HEADERS,
+            is_https=True,
+            has_cert=True,
+            days_to_expire=-12,
+            protocols=["TLSv1.0", "TLSv1.1"],
+        ),
+        fixed=_fixture(headers=_SECURE_HEADERS),
+    ),
+    Challenge(
         id="mixed-bag",
         title="综合演练",
         difficulty="高级",
@@ -262,6 +294,7 @@ async def _run_detectors(fixture: dict[str, Any]) -> list[dict[str, Any]]:
             body=fixture["body"],
             enable_verification=False,
             target_depth="quick",
+            offline=True,
         )
         return result.get("findings", [])
     finally:

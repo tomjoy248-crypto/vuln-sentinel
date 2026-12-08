@@ -1,6 +1,6 @@
 # 更新日志
 
-## [未发布]
+## [12.3.3] - 2026-12-08
 
 ### 新增 - CTF 靶场练习模式（用真实检测器挖有标准答案的漏洞）
 - 新增 `app/lab.py`：6 关靶场（响应头裸奔 / 注释里的秘密 / 年久失修的前端库 / CORS+Cookie / 明文传输 / 综合演练）。每关以本地 fixture 喂给**真实检测器** `run_plugin_scan`，只启用 12 个基于 fixture 的确定性检测器，不发起对外请求、不需要授权声明。
@@ -10,7 +10,17 @@
 - 新增 `app/services/lab_progress.py`：进度按用户持久化，分数只升不降。
 - 前端新增底部导航「靶场」与 `frontend/src/pages/lab.js`、样式与模板；已重建 `frontend/dist`。
 - 靶场扫描前后恢复全局检测器开关状态：避免在靶场里临时关掉的网络探测类检测器影响正常扫描；基准取在 `register_builtin_detectors()` 之前，防止把用户原本关掉的检测器误开。
-- 新增 `tests/test_lab_ctf.py`（15 例），覆盖答案自动生成、玩家判分、修复版验证、检测器状态恢复。全量 1547 passed / 4 skipped（collect 1551），前端 99 passed。
+- 新增 `tests/test_lab_ctf.py`（17 例），覆盖答案自动生成、玩家判分、修复版验证、检测器状态恢复、完全离线。全量 1549 passed / 4 skipped（collect 1553），前端 99 passed。
+
+### 修复 - 靶场的"完全离线"此前只是碰巧没造成后果
+- `DetectorRegistry.run_all` 在开跑前统一调 `ensure_page_html` 补页面正文；靶场传了 fixture body 却没设 `html`，于是每关都真的向 `lab.invalid` 发了一次请求，只是域名解析失败才没造成后果。CORS 的 Origin 回显探测、过期组件抓外链脚本同样在发包。
+- `ScanContext` 与 `run_plugin_scan` 新增 `offline` 开关：离线时 `ensure_page_html` 直接把调用方给的 body 当页面正文，不再发包；靶场扫描统一置 `offline=True`。
+- `cors_security` 的 Origin 探测、`outdated_component` / `info_leak` 的外链抓取在离线模式下全部跳过。实测 7 关漏洞版与修复版共 14 次扫描零 HTTP 请求，单关耗时从约 1 秒（个别 3 秒）降到 0.3 秒。
+- 新增 `test_lab_scan_sends_no_http_requests`：拦截 `httpx.AsyncClient.get` 记录全部调用，断言靶场全关扫描一次都不发。
+
+### 修复 - 靶场 SSL 字段契约没对上，证书过期与弱协议一直检不出来
+- `ssl_info` 检测器读的是 `expired` / `weak` 布尔字段，靶场 fixture 却只给了 `days_to_expire` / `protocols`，两条规则长期静默。
+- `_fixture` 现在按检测器契约补齐这两个字段，并新增第 7 关 `tls-config`（证书过期 + TLS 1.0/1.1），修复版可验证两条都消失。靶场从 6 关增至 7 关，测试从 15 例增至 17 例。
 
 ## [12.3.2] - 2026-12-08
 

@@ -111,6 +111,40 @@ async def test_all_challenges_are_solvable():
 
 
 @pytest.mark.asyncio
+async def test_tls_challenge_covers_expired_cert_and_weak_protocol():
+    """fixture 必须按 ssl_info 检测器的字段契约给值，否则这两条永远检不出来。"""
+    c = get_challenge("tls-config")
+    assert c is not None
+    result = await scan_challenge(c.id)
+    names = [f["name"] for f in result["findings"]]
+    assert any("证书已过期" in n for n in names), names
+    assert any("弱 SSL/TLS" in n for n in names), names
+    fixed = await scan_challenge(c.id, fixed=True)
+    assert fixed["passed"] is True, fixed["hits"]
+
+
+@pytest.mark.asyncio
+async def test_lab_scan_sends_no_http_requests(monkeypatch):
+    """靶场承诺完全离线：CORS 探测、过期组件抓脚本都不能真的发包。"""
+    import httpx
+
+    calls: list[tuple[tuple, dict]] = []
+    original_get = httpx.AsyncClient.get
+
+    async def _spy(self, *args, **kwargs):
+        calls.append((args, kwargs))
+        return await original_get(self, *args, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", _spy)
+
+    for c in CHALLENGES:
+        await scan_challenge(c.id)
+        await scan_challenge(c.id, fixed=True)
+
+    assert calls == [], f"靶场扫描发出了 HTTP 请求: {calls[:3]}"
+
+
+@pytest.mark.asyncio
 async def test_detector_registry_restored_after_scan():
     """靶场临时关掉网络探测类检测器，跑完必须恢复，不能污染正常扫描。"""
     from app.plugins import DetectorRegistry

@@ -3080,15 +3080,17 @@ class CORSSecurityDetector(BaseVulnDetector):
         probe_origin = "https://vs-cors-probe.invalid"
         live_acao = ""
         live_acac = ""
-        try:
-            async with httpx.AsyncClient(follow_redirects=True) as client:
-                probe = await client.get(
-                    context.url, headers={"Origin": probe_origin}, timeout=8.0
-                )
-            live_acao = probe.headers.get("access-control-allow-origin") or ""
-            live_acac = probe.headers.get("access-control-allow-credentials") or ""
-        except Exception:
-            pass
+        # 离线模式（靶场 fixture）只读静态响应头，不允许真的发 Origin 探测请求。
+        if not context.offline:
+            try:
+                async with httpx.AsyncClient(follow_redirects=True) as client:
+                    probe = await client.get(
+                        context.url, headers={"Origin": probe_origin}, timeout=8.0
+                    )
+                live_acao = probe.headers.get("access-control-allow-origin") or ""
+                live_acac = probe.headers.get("access-control-allow-credentials") or ""
+            except Exception:
+                pass
 
         if live_acao and live_acao != "*" and probe_origin in live_acao:
             with_creds = (live_acac or "").lower() == "true"
@@ -3385,9 +3387,9 @@ def register_builtin_detectors() -> None:
     """注册所有内置检测器。"""
     from app.plugins import DetectorRegistry
     from app.plugins.detectors import (
-        BrokenAccessControlDetector,
         APIAuthMissingDetector,
         AuthWeaknessDetector,
+        BrokenAccessControlDetector,
         BruteforceProtectionDetector,
         ClickjackingDetector,
         CommandInjectionDetector,
@@ -3409,8 +3411,8 @@ def register_builtin_detectors() -> None:
         RequestSmugglingDetector,
         SensitiveConfigExposureDetector,
         SQLiDetector,
-        SSTIDetector,
         SSRFDetector,
+        SSTIDetector,
         WebSocketSecurityDetector,
         XXEDetector,
     )

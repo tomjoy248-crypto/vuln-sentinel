@@ -20,8 +20,9 @@ Vuln Sentinel 已经不是纯原型，当前更接近“可演示、可内测、
 - 安全基线：开发环境检查通过；正式生产仍必须配置强 `JWT_SECRET`、`CREDENTIAL_ENCRYPT_KEY` 和显式 `ALLOWED_ORIGINS`。
 - Windows 安装包：GitHub Actions Windows 运行器已完成构建、安装生命周期、PE/哈希和发布资产下载校验；本机未安装 Rust/Cargo，不能替代干净 Windows 的人工升级验收。
 
-## v12.3.2 当前版本
+## v12.3.3 当前版本
 
+- **CTF 靶场练习模式**：7 关，用产品自己的真实检测器挖有标准答案的漏洞；扫描取证 → 作答判分 → 应用修复复测，进度按用户持久化。靶场扫描走 `offline` 模式，全程不发 HTTP 请求。
 - 白屏根因定为 WebView2 渲染进程被安全软件拦截；壳加看门狗 + 自动兼容重启，CI 增加前端渲染校验，避免「只验后端全绿、装出来白屏」再次发生。
 - 首页版本号改为启动时读 `/api/version`，不再写死 12.0.1。
 - 批量资产清单前置校验：`--check-targets` / `--check-timeout` / `--write-reachable` / `--write-unreachable`，先看清单可达性再发检测 payload。

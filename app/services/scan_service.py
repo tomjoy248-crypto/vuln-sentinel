@@ -286,6 +286,7 @@ async def run_plugin_scan(
     body: str = "",
     enable_verification: bool = True,
     target_depth: str = "",
+    offline: bool = False,
 ) -> dict[str, Any]:
     """使用插件化检测引擎执行扫描。
 
@@ -301,6 +302,9 @@ async def run_plugin_scan(
 
     ``target_depth`` 只用于决定要不要开 OAST：quick 档承诺 1-2 秒出结果，
     等一个 12 秒的回连窗口会把预算撑爆。不传时按 standard 处理。
+
+    ``offline=True`` 给靶场等本地 fixture 场景用：检测器只读上下文，不再发
+    探测请求（CORS Origin 回显、过期组件抓脚本等）。
     """
     import src_scanner
 
@@ -325,6 +329,7 @@ async def run_plugin_scan(
         waf_list=[{"name": waf}] if waf else [],
         depth="deep" if deep else "standard",
         evidence_store=store,
+        offline=offline,
     )
 
     # 1. 插件检测器并行执行（首页上下文）
@@ -359,6 +364,7 @@ async def run_plugin_scan(
                     waf_list=context.waf_list,
                     depth="deep" if deep else "standard",
                     evidence_store=store,
+                    offline=context.offline,
                 )
                 sub_results = await DetectorRegistry.run_all(sub_ctx)
                 collected: list[Any] = []

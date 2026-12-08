@@ -210,9 +210,15 @@ def main(argv: list[str] | None = None) -> int:
         api_hit = "/api/config" in backend_text
         print("backend saw GET /api/config:", api_hit)
 
+        version_file = Path(__file__).resolve().parents[1] / "app" / "core" / "version.py"
+        expected_version = next(
+            line.split('"')[1]
+            for line in version_file.read_text(encoding="utf-8").splitlines()
+            if line.startswith("VERSION = ")
+        )
         ok = (
             ratio < 30
-            and "12.3.2" in str(rendered.get("title"))
+            and expected_version in str(rendered.get("title"))
             and api_hit
             and ("安全体检" in body_text or "开始扫描" in body_text)
         )

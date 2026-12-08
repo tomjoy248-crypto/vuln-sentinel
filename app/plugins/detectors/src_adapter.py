@@ -164,7 +164,10 @@ class InfoLeakDetector(BaseVulnDetector):
         from src_scanner import detect_info_leak_src
 
         raw = await detect_info_leak_src(
-            context.url, context.headers, context.html or context.body or None
+            context.url,
+            context.headers,
+            context.html or context.body or None,
+            offline=context.offline,
         )
         return [old_finding_to_finding(r) for r in raw]
 
@@ -260,7 +263,10 @@ class OutdatedComponentDetector(BaseVulnDetector):
         from src_scanner import detect_outdated_components_src
 
         raw = await detect_outdated_components_src(
-            context.url, context.headers, context.html or context.body or None
+            context.url,
+            context.headers,
+            context.html or context.body or None,
+            offline=context.offline,
         )
         return [old_finding_to_finding(r) for r in raw]
 
