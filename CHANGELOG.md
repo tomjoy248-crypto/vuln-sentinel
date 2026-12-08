@@ -1,5 +1,68 @@
 # 更新日志
 
+## [12.4.0] - 2026-12-08
+
+### 重构 - 靶场换成真 CTF（判分从「抄扫描器结论」改成「拿到 flag」）
+
+原靶场把 fixture 喂给真实检测器，再把检测器的发现列出来让玩家勾选。实测每关的
+`检出结果` 与 `答案` 完全一致（7 关逐一验证都是 `检出集合 == 答案集合`），所以流程是
+「点扫描 → 勾满 → 100 分」，玩家不需要任何思考；而且 3 关只有 1-2 个知识点，内容也薄。
+`tests/test_lab_ctf.py::test_selecting_every_finding_always_scores_full_marks` 甚至把这个
+缺陷当成了预期行为写进断言。这不是靶场，是扫描器演示。
+
+现在整体换成真靶场：**每关一个虚拟靶站，玩家自己构造 HTTP 请求打穿它，拿到 flag 才算过。**
+
+- 新增 `app/ctf/`：
+  - `sandbox.py` 虚拟文件系统（路径在虚拟根处夹紧）、玩具 shell（只读命令，不 spawn 进程）、
+    模板求值（`eval` + 空 `__builtins__`，禁用含 `__` 的表达式）、XML 外部实体展开。
+  - `handlers_inject.py` / `handlers_auth.py` / `handlers_client.py` 三组 handler。
+  - `levels_a.py` / `levels_b.py` 关卡定义（业务背景、目标、3 级提示、通关讲解）。
+  - `engine.py` 请求分发、flag 判分、分级提示；`http.py` 请求/响应模型与 multipart 解析。
+- 新增 `app/routers/ctf.py`：`/api/ctf/challenges`、`/send`、`/submit`、`/hints`、`/progress`、`/reset`。
+- 删除 `app/lab.py`、`app/routers/lab.py`、`tests/test_lab_ctf.py`（范式已替换）。
+
+### 新增 - 14 关，覆盖 CTF-Web 全部常见类型
+SQL 注入（登录绕过 / UNION 取数）、越权 IDOR、任意文件读取、命令注入、反射型 XSS、
+SSTI、弱口令、源码/备份泄露、JWT alg:none、SSRF、业务逻辑（价格篡改）、
+任意文件上传、XXE。难度分布：入门 5 / 进阶 5 / 高级 4。
+
+每关给的是完整的"业务场景 + 起始请求"，不是选择题；提示分 3 级，从「往哪看」到「具体 payload」。
+
+### 安全 - 漏洞是真的，破坏面是假的
+- 路径穿越：`../../../../etc/passwd` 读到的是关卡预置的假文件，绝不会碰真实磁盘（虚拟根处夹紧）。
+- 命令注入：玩具 shell 只实现 cat/ls/id/whoami/ping 等只读命令，`rm`/`nc` 一律 `command not found`。
+- SSTI：`{{flag}}` 能读到上下文变量（这才是教学点），但 `{{__import__('os')}}`、
+  `{{''.__class__.__mro__}}` 被拦，反射链走不通。
+- SSRF：只访问虚拟内网服务，`169.254.169.254` 返回 502，不发起任何 socket 连接。
+- 测试里用 `monkeypatch` 把 `socket.socket` 换成抛异常，跑完 14 关验证全程零连接。
+
+### 修复 - 靶场接口被通用限流卡死
+- `/api/ctf/*` 落进 `/api/` 兜底规则（30 次/分钟），玩家连试几个 payload 就 429。
+  真机端到端验证时实测到：发到第 5 个请求开始全部 429，14 关只能打通 4 关。
+- 给 `/api/ctf/` 单独加规则（300 次/分钟，突发 60），内存限流器与 Redis 限流器两处同步。
+
+### 前端 - 靶场页重做
+- 请求构造器：method 下拉 + path 输入 + 请求头（`Key: Value` 逐行）+ 请求体。
+- 原始响应查看器：状态码、响应头、响应体原样展示（不渲染 HTML，避免靶场自己成 XSS）。
+- 响应里出现 `FLAG{...}` 时高亮并提供「填入」按钮——找 flag 还是要你自己找，只是别手抄错。
+- flag 提交、分级提示逐层展开、「重置靶站」（上传关会积累文件，重打需要清）。
+- 关卡列表按漏洞分类分组，通关的标 ✓。
+- `frontend/src/pages/lab.test.js` 重写为 8 例：分组渲染、起始请求回填、请求头文本解析、
+  flag 检测与填入、通关标记与进度、答错不泄露答案、空 flag 不发请求、提示逐层展开。
+
+### 测试
+- 新增 `tests/test_ctf_lab.py`（58 例）：14 关标准解法全部能拿到 flag、起始请求不泄露答案、
+  沙箱四类逃逸（真实磁盘 / 真实进程 / 反射链 / 真实网络）全部被挡住、flag 判分严格、
+  上传跨请求状态、超大 body 拒绝、API 鉴权与进度、靶场限流不被误伤。
+- 后端全量：`1588 passed, 4 skipped`。前端：`109 passed`。
+
+### 验证
+- 真实服务（uvicorn + 全新 DB）走 HTTP 打满 14 关，`submit` 全部 `correct=true`，进度 14/14。
+- 真实浏览器（Edge headless + CDP）打开靶场页：14 关按 13 个分类分组渲染，实际打赢 IDOR 关
+  （改 path → 发送 → 200 带 flag → 填入 → 提交 → 显示「通关」，进度 1/14），提示按钮正常，
+  截图见 `.audit/lab-e2e.png`。
+
+
 ## [12.3.5] - 2026-12-08
 
 ### 验收

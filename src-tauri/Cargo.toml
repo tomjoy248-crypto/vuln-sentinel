@@ -1,6 +1,6 @@
 [package]
 name = "vuln-sentinel-desktop"
-version = "12.3.5"
+version = "12.4.0"
 edition = "2021"
 build = "build.rs"
 

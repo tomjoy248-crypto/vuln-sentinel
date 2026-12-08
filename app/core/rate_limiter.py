@@ -154,6 +154,9 @@ class RateLimiter:
             RateLimitRule("/api/login", 5, 3),
             RateLimitRule("/api/register", 3, 2),
             RateLimitRule("/api/ai/", 20, 5),
+            # 靶场是"高频试 payload"的场景，玩家一分钟能发几十个请求，
+            # 套用 30/min 的通用配额会把人挡在 429 上，等于靶场不能用。
+            RateLimitRule("/api/ctf/", 300, 60),
             RateLimitRule("/api/", default_rpm, default_burst),
         ]
 
@@ -285,6 +288,9 @@ class RedisRateLimiter:
             RateLimitRule("/api/login", 5, 3),
             RateLimitRule("/api/register", 3, 2),
             RateLimitRule("/api/ai/", 20, 5),
+            # 靶场是"高频试 payload"的场景，玩家一分钟能发几十个请求，
+            # 套用 30/min 的通用配额会把人挡在 429 上，等于靶场不能用。
+            RateLimitRule("/api/ctf/", 300, 60),
             RateLimitRule("/api/", default_rpm, default_burst),
         ]
         self._redis: Any = None

@@ -13,7 +13,7 @@
 
 from __future__ import annotations
 
-VERSION = "12.3.5"
+VERSION = "12.4.0"
 
 #: 发行/构建日期，随版本 bump 一并更新。
 BUILD_TIME = "2026-12-08"

@@ -2106,27 +2106,27 @@ export const APP_TEMPLATE = `</head>
   </div>
 </div>
 
-<!-- CTF 靶场练习页面 -->
+<!-- CTF 靶场（真靶场：自己构造请求打进去） -->
 <div class="page" id="page-lab">
   <div class="workbench-header">
     <h1 class="workbench-title">CTF 靶场</h1>
-    <span class="workbench-subtitle">用哨兵自己的检测器，挖有标准答案的漏洞</span>
+    <span class="workbench-subtitle">14 关真漏洞，自己改参数试 payload，拿到 flag 才算过</span>
   </div>
   <div class="lab-intro">
-    每关是一个内置靶站。你先扫描取证、勾出认为真实存在的漏洞，再提交判分；
-    还可以应用修复后复测，验证漏洞确实消失。靶场使用本地构造数据，不对外扫描。
+    每关是一个跑在本地的虚拟靶站。请求由你用真实语法构造，服务端也用真实解析器处理
+    （真 SQL、真路径归一化、真模板求值、真 XML 实体展开），但文件系统、shell、网络都是靶场自己的
+    虚拟层——不会读写你的磁盘，也不会发起任何对外连接。
   </div>
   <div class="lab-overview">
-    <span class="lab-overview-label">已通关 <b id="lab-done">0/0</b></span>
+    <span class="lab-overview-label">已通关 <b id="lab-done">0/14</b></span>
     <div class="lab-prog"><div class="lab-prog-fill" id="lab-prog-fill"></div></div>
-    <span class="lab-overview-stat">平均分 <b id="lab-avg">0</b></span>
-    <span class="lab-overview-hint" id="lab-overview-hint">勾满全部真实发现即满分</span>
+    <span class="lab-overview-stat">已覆盖 <b id="lab-cats">0</b> 类漏洞</span>
   </div>
   <div class="lab-layout">
     <div class="lab-side">
       <div class="lab-side-head">
         <span>关卡</span>
-        <button class="lab-refresh" id="lab-refresh" onclick="window.labRefresh && window.labRefresh()" title="重新载入">↻</button>
+        <button class="lab-refresh" id="lab-refresh" title="重新载入">↻</button>
       </div>
       <div id="lab-list" class="lab-list"></div>
     </div>
@@ -2135,17 +2135,48 @@ export const APP_TEMPLATE = `</head>
         <h2 class="lab-current-title" id="lab-current-title">选择关卡</h2>
         <span class="lab-current-cat" id="lab-current-cat"></span>
       </div>
-      <p class="lab-desc" id="lab-desc">从左侧选一关开始。</p>
-      <div class="lab-actions">
-        <button class="lab-btn primary" id="lab-scan-btn" onclick="window.labScan && window.labScan()">开始扫描</button>
-        <button class="lab-btn" id="lab-submit-btn" onclick="window.labSubmit && window.labSubmit()" disabled>提交答案</button>
-        <button class="lab-btn" id="lab-fix-btn" onclick="window.labFix && window.labFix()">验证修复</button>
+      <p class="lab-brief" id="lab-brief">从左侧选一关开始。</p>
+      <div class="lab-objective" id="lab-objective"></div>
+
+      <div class="lab-section-title">构造请求</div>
+      <div class="lab-req-bar">
+        <select id="lab-method" class="lab-method">
+          <option>GET</option><option>POST</option><option>PUT</option>
+          <option>PATCH</option><option>DELETE</option>
+        </select>
+        <input id="lab-path" class="lab-path" spellcheck="false" placeholder="/path?key=value">
+        <button class="lab-btn primary" id="lab-send">发送</button>
+        <button class="lab-btn" id="lab-reset" title="清掉这一关的运行时状态">重置靶站</button>
       </div>
-      <div class="lab-status" id="lab-status">选好关卡后点「开始扫描」。</div>
-      <h3 class="lab-subtitle">检测器发现（勾出你认为真实的）</h3>
-      <div id="lab-findings" class="lab-findings"></div>
-      <h3 class="lab-subtitle">判分与讲解</h3>
-      <div id="lab-result" class="lab-result"><p class="lab-empty">提交答案后显示得分、漏报误报与要点讲解。</p></div>
+      <div class="lab-req-grid">
+        <div class="lab-req-col">
+          <label class="lab-field-label" for="lab-headers">请求头（每行一个 <code>Key: Value</code>）</label>
+          <textarea id="lab-headers" class="lab-textarea" spellcheck="false" rows="4"></textarea>
+        </div>
+        <div class="lab-req-col">
+          <label class="lab-field-label" for="lab-body">请求体</label>
+          <textarea id="lab-body" class="lab-textarea" spellcheck="false" rows="4"></textarea>
+        </div>
+      </div>
+
+      <div class="lab-section-title">响应</div>
+      <div class="lab-resp">
+        <div class="lab-resp-head"><span id="lab-resp-status">未发送</span></div>
+        <pre id="lab-resp-body" class="lab-resp-body placeholder">点「发送」看靶站怎么回你。</pre>
+      </div>
+
+      <div class="lab-section-title">提交 flag</div>
+      <div class="lab-flag-bar">
+        <input id="lab-flag-input" class="lab-flag-input" spellcheck="false" placeholder="FLAG{...}">
+        <button class="lab-btn primary" id="lab-flag-submit">提交</button>
+      </div>
+      <div class="lab-status" id="lab-status">改好参数就点「发送」。</div>
+
+      <div class="lab-hint-bar">
+        <button class="lab-btn" id="lab-hint-btn">看提示</button>
+      </div>
+      <div id="lab-hint-list" class="lab-hint-list"></div>
+      <div id="lab-result" class="lab-result"></div>
     </div>
   </div>
 </div>
