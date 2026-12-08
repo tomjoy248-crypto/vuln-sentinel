@@ -1,0 +1,204 @@
+"""CTF 靶场练习模式测试。
+
+靶场的核心承诺：用产品自己的检测器跑 fixture，判分基于真实 finding，
+修复版必须让预期漏洞消失。这些测试把承诺钉死，防止以后改检测器时
+靶场悄悄变成"假答案"。
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from app.lab import (
+    CHALLENGES,
+    LAB_DETECTORS,
+    get_challenge,
+    grade,
+    list_challenges,
+    scan_challenge,
+)
+
+
+def test_all_challenges_have_unique_ids():
+    ids = [c.id for c in CHALLENGES]
+    assert len(ids) == len(set(ids))
+    assert all(ids)
+
+
+def test_all_challenges_have_teaching_fields():
+    for c in CHALLENGES:
+        assert c.title and c.description and c.hint and c.lesson, c.id
+        assert c.difficulty in {"入门", "进阶", "高级"}, c.id
+        assert c.vulnerable and c.fixed, c.id
+
+
+def test_list_challenges_hides_answers():
+    for c in list_challenges():
+        assert "vulnerable" not in c
+        assert "fixed" not in c
+        assert "hint" not in c  # 提示不在列表里泄漏，扫描后才给
+
+
+def test_get_challenge():
+    assert get_challenge(CHALLENGES[0].id) is CHALLENGES[0]
+    assert get_challenge("does-not-exist") is None
+
+
+def test_grade_perfect_and_empty():
+    expected = [{"type": "header", "name": "A"}, {"type": "path", "name": "B"}]
+    actual = [{"type": "header", "name": "A"}, {"type": "path", "name": "B"}]
+    result = grade(expected, actual)
+    assert result["score"] == 100
+    assert result["hit"] == 2 and result["miss"] == 0
+    assert result["false_positive"] == 0
+
+    empty = grade(expected, [])
+    assert empty["score"] == 0 and empty["miss"] == 2
+
+
+def test_grade_player_answers():
+    expected = [
+        {"type": "header", "name": "A"},
+        {"type": "path", "name": "B"},
+        {"type": "cookie", "name": "C"},
+    ]
+    actual = expected  # 检测器全中
+    guesses = [
+        {"type": "header", "name": "A"},  # 对
+        {"type": "path", "name": "X"},  # 误报
+    ]
+    result = grade(expected, actual, guesses)
+    player = result["player"]
+    assert player["score"] == 33
+    assert player["correct"] == 1
+    assert player["missed"] == 2
+    assert player["wrong"] == 1
+    assert player["correct_items"] == [{"type": "header", "name": "A"}]
+    assert player["wrong_items"] == [{"type": "path", "name": "X"}]
+
+
+@pytest.mark.asyncio
+async def test_scan_challenge_uses_real_detectors():
+    """漏洞版应被真实检测器检出，且预期由检测器生成（不是硬编码答案）。"""
+    c = CHALLENGES[0]
+    result = await scan_challenge(c.id)
+    assert result["challenge_id"] == c.id
+    assert result["mode"] == "vulnerable"
+    assert result["total"] > 0, "检测器没报出任何东西，关卡失效"
+    assert result["hit"] == result["total"], "预期由同一次检测生成，必须全中"
+    assert result["findings"], "必须返回真实 finding 供玩家取证"
+    assert result["hint"] and result["lesson"]
+
+
+@pytest.mark.asyncio
+async def test_fixed_fixture_removes_expected_vulns():
+    """修复版必须让预期漏洞全部消失——这是扫描→修复→复测闭环的教学版。"""
+    c = CHALLENGES[0]
+    result = await scan_challenge(c.id, fixed=True)
+    assert result["mode"] == "fixed"
+    assert result["passed"] is True, f"修复版仍有漏洞: {result['hits']}"
+    assert result["hit"] == 0, "修复版不应再检出任何预期漏洞"
+    assert result["miss"] == result["total"], "预期漏洞应全部被消除"
+
+
+@pytest.mark.asyncio
+async def test_all_challenges_are_solvable():
+    for c in CHALLENGES:
+        result = await scan_challenge(c.id)
+        assert result["hit"] == result["total"], c.id
+        fixed = await scan_challenge(c.id, fixed=True)
+        assert fixed["passed"] is True, f"{c.id} 修复版未通过: {fixed['misses']}"
+
+
+@pytest.mark.asyncio
+async def test_detector_registry_restored_after_scan():
+    """靶场临时关掉网络探测类检测器，跑完必须恢复，不能污染正常扫描。"""
+    from app.plugins import DetectorRegistry
+    from app.plugins.builtin import register_builtin_detectors
+
+    register_builtin_detectors()
+    before = {d.name: DetectorRegistry._enabled.get(d.name, True) for d in DetectorRegistry.list()}
+    # 故意把一个不在白名单里的检测器先关掉，确认扫描后维持关闭状态
+    outside = next(n for n in before if n not in LAB_DETECTORS)
+    DetectorRegistry.set_enabled(outside, False)
+    before[outside] = False
+
+    await scan_challenge(CHALLENGES[0].id)
+
+    after = {d.name: DetectorRegistry._enabled.get(d.name, True) for d in DetectorRegistry.list()}
+    assert after == before, "靶场扫描改变了全局检测器开关状态"
+
+
+def test_unknown_challenge_raises_key_error():
+    import asyncio
+
+    with pytest.raises(KeyError):
+        asyncio.run(scan_challenge("nope"))
+
+
+# ---------- 端到端 API ----------
+
+
+def _auth_headers():
+    from fastapi.testclient import TestClient
+
+    from main import app
+
+    client = TestClient(app)
+    r = client.post("/api/login", json={"username": "demo", "password": "demo123"})
+    assert r.status_code == 200, r.text
+    return client, {"Authorization": f"Bearer {r.json()['token']}"}
+
+
+def test_api_lab_requires_login():
+    from fastapi.testclient import TestClient
+
+    from main import app
+
+    assert TestClient(app).get("/api/lab/challenges").status_code in (401, 403)
+
+
+def test_api_lab_challenges_and_scan():
+    client, headers = _auth_headers()
+    r = client.get("/api/lab/challenges", headers=headers)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["success"] is True
+    challenges = body["data"]["challenges"]
+    assert len(challenges) == len(CHALLENGES)
+    assert all("vulnerable" not in c for c in challenges)
+
+    cid = challenges[0]["id"]
+    r = client.post(
+        "/api/lab/scan",
+        json={"challenge_id": cid, "guesses": [{"type": "header", "name": "缺少 HSTS"}]},
+        headers=headers,
+    )
+    assert r.status_code == 200, r.text
+    data = r.json()["data"]
+    assert data["challenge_id"] == cid
+    assert data["total"] > 0
+    assert "player" in data, "传了 guesses 就必须返回玩家判分"
+    assert data["findings"], "必须返回检测器原始发现"
+
+
+def test_api_lab_progress_roundtrip():
+    client, headers = _auth_headers()
+    cid = CHALLENGES[0].id
+    r = client.post(
+        "/api/lab/progress",
+        json={"challenge_id": cid, "guessed": True, "score": 77},
+        headers=headers,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["best_score"] >= 77
+    r = client.get("/api/lab/progress", headers=headers)
+    assert r.status_code == 200, r.text
+    items = r.json()["data"]["items"]
+    assert any(i["challenge_id"] == cid and i["best_score"] >= 77 for i in items)
+
+
+def test_api_lab_scan_unknown_challenge():
+    client, headers = _auth_headers()
+    r = client.post("/api/lab/scan", json={"challenge_id": "nope"}, headers=headers)
+    assert r.status_code == 404

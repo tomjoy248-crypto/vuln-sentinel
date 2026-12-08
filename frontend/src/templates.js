@@ -2085,6 +2085,41 @@ export const APP_TEMPLATE = `</head>
   </div>
 </div>
 
+<!-- CTF 靶场练习页面 -->
+<div class="page" id="page-lab">
+  <div class="workbench-header">
+    <h1 class="workbench-title">CTF 靶场</h1>
+    <span class="workbench-subtitle">用哨兵自己的检测器，挖有标准答案的漏洞</span>
+  </div>
+  <div class="lab-intro">
+    每关是一个内置靶站。你先扫描取证、勾出认为真实存在的漏洞，再提交判分；
+    还可以应用修复后复测，验证漏洞确实消失。靶场使用本地构造数据，不对外扫描。
+  </div>
+  <div class="lab-progress" id="lab-progress">进度载入中…</div>
+  <div class="lab-layout">
+    <div class="lab-side">
+      <div class="lab-side-head">
+        <span>关卡</span>
+        <button class="lab-refresh" id="lab-refresh" onclick="window.labRefresh && window.labRefresh()" title="重新载入">↻</button>
+      </div>
+      <div id="lab-list" class="lab-list"></div>
+    </div>
+    <div class="lab-main">
+      <p class="lab-desc" id="lab-desc"></p>
+      <div class="lab-actions">
+        <button class="lab-btn primary" id="lab-scan-btn" onclick="window.labScan && window.labScan()">开始扫描</button>
+        <button class="lab-btn" id="lab-submit-btn" onclick="window.labSubmit && window.labSubmit()" disabled>提交答案</button>
+        <button class="lab-btn" id="lab-fix-btn" onclick="window.labFix && window.labFix()">验证修复</button>
+      </div>
+      <div class="lab-status" id="lab-status">选择关卡后开始。</div>
+      <h3 class="lab-subtitle">检测器发现（勾出你认为真实的）</h3>
+      <div id="lab-findings" class="lab-findings"></div>
+      <h3 class="lab-subtitle">判分与讲解</h3>
+      <div id="lab-result" class="lab-result"><p class="lab-empty">提交答案后显示。</p></div>
+    </div>
+  </div>
+</div>
+
 <nav class="bottom-nav">
 
   <button class="nav-item active" data-page="home" onclick="navigateTo('home')">
@@ -2140,6 +2175,14 @@ export const APP_TEMPLATE = `</head>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
 
     <span>计费</span>
+
+  </button>
+
+  <button class="nav-item" data-page="lab" onclick="navigateTo('lab')">
+
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5M2 12l10 5 10-5"/></svg>
+
+    <span>靶场</span>
 
   </button>
 

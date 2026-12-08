@@ -1,5 +1,17 @@
 # 更新日志
 
+## [未发布]
+
+### 新增 - CTF 靶场练习模式（用真实检测器挖有标准答案的漏洞）
+- 新增 `app/lab.py`：6 关靶场（响应头裸奔 / 注释里的秘密 / 年久失修的前端库 / CORS+Cookie / 明文传输 / 综合演练）。每关以本地 fixture 喂给**真实检测器** `run_plugin_scan`，只启用 12 个基于 fixture 的确定性检测器，不发起对外请求、不需要授权声明。
+- 预期答案由检测器跑漏洞版自动生成（按 `(type, name)` 身份键），检测器升级后答案自动同步，不会出现"报对了却算错"。
+- 玩法：扫描取证 → 勾选认为真实存在的漏洞 → 提交判分（找对/漏报/误报）→ 看讲解 → 应用修复版复测，验证漏洞确实消失。修复版判定口径为"预期漏洞全部检出项归零且无新增问题"。
+- 新增 `app/routers/lab.py` 四个 API（`GET /api/lab/challenges`、`POST /api/lab/scan`、`GET|POST /api/lab/progress`），均要求登录。
+- 新增 `app/services/lab_progress.py`：进度按用户持久化，分数只升不降。
+- 前端新增底部导航「靶场」与 `frontend/src/pages/lab.js`、样式与模板；已重建 `frontend/dist`。
+- 靶场扫描前后恢复全局检测器开关状态：避免在靶场里临时关掉的网络探测类检测器影响正常扫描；基准取在 `register_builtin_detectors()` 之前，防止把用户原本关掉的检测器误开。
+- 新增 `tests/test_lab_ctf.py`（15 例），覆盖答案自动生成、玩家判分、修复版验证、检测器状态恢复。全量 1547 passed / 4 skipped（collect 1551），前端 99 passed。
+
 ## [12.3.2] - 2026-12-08
 
 ### 验收 - 自动兼容重启真机链路全通

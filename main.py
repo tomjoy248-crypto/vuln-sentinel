@@ -18602,6 +18602,7 @@ from app.routers.admin import router as _admin_router  # noqa: E402
 from app.routers.auth import router as _auth_router  # noqa: E402
 from app.routers.billing import router as _billing_router  # noqa: E402
 from app.routers.gdpr import router as _gdpr_router  # noqa: E402
+from app.routers.lab import router as _lab_router  # noqa: E402
 from app.routers.team import router as _team_router  # noqa: E402
 from app.routers.user import router as _user_router  # noqa: E402
 
@@ -18611,9 +18612,10 @@ app.include_router(_billing_router)
 app.include_router(_admin_router)
 app.include_router(_gdpr_router)
 app.include_router(_team_router)
+app.include_router(_lab_router)
 
 logger.info(
-    "Routers registered: auth, user, billing, admin, gdpr, team"
+    "Routers registered: auth, user, billing, admin, gdpr, team, lab"
 )
 
 
