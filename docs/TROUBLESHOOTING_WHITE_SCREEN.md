@@ -82,6 +82,9 @@ webview 创建是卡在 `Builder` 阶段完成的，创建不返回，事件循�
   只能借系统对话框把话说清楚。
 - 非兼容模式下启动成功会删掉标记，恢复正常沙箱。
 - 无人值守环境可以用 `VS_SILENT_PROMPT=1` 关掉弹窗、用 `VS_DISABLE_RELAUNCH=1` 关掉自动重启。
+- 本机验收脚本：`scripts/dev_verify_autorelaunch.py`。它清掉旧标记后启动应用，等看门狗写标记并确认壳日志里有自动重启，
+  再用 CDP 确认页面已渲染、取页面截图统计白像素，最后核对 `/api/version` 与 `GET /api/config`。
+  12.3.2 在这台机器上跑出的结果是：21 秒触发、页面标题 `Vuln Sentinel 12.3.2`、白像素 0%（全通过）。
 
 ## 五、CI 里的同名校验
 

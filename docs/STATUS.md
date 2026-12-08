@@ -1,6 +1,6 @@
 ﻿# Vuln Sentinel 当前状态
 
-> 更新时间：2026-10-02
+> 更新时间：2026-12-08
 >
 > 这个页面用于让 GitHub 访问者快速判断：软件现在能做什么、还不稳定什么、下一步该看哪里。
 
@@ -10,13 +10,25 @@ Vuln Sentinel 已经不是纯原型，当前更接近“可演示、可内测、
 
 ## 最近自动化验收
 
+- 2026-12-08：v12.3.2 CI 全绿（run 47977103138），安装包 50,369,590 B，SHA256 与 CI 校验报告一致。
+- 2026-12-08：本机全新安装后自动兼容重启链路验收通过——21 秒写标记并自动以 `--no-sandbox` 重启，CDP 页面 `http://tauri.localhost/`、标题 `Vuln Sentinel 12.3.2`，页面截图白像素 0%，后端 `/api/version` 12.3.2。
+- 2026-12-08：前端 99 个测试全过；版本一致性测试 11 例全过。
+
 - Python 全量测试：`1355 passed, 4 skipped`（2026-10-02）。跳过项仅依赖本机未安装的 Nginx/OpenSSL 演示靶场，不是测试失败。
 - 修复测试共享状态：认证用例不再依赖固定用户 ID；演示靶场 fixture 会恢复 `DB_PATH`、测试模式和内网白名单，避免后续测试连接已删除的临时数据库。
 - 语法编译与空白检查：`python -m compileall -q main.py app`、`git diff --check` 均通过。
 - 安全基线：开发环境检查通过；正式生产仍必须配置强 `JWT_SECRET`、`CREDENTIAL_ENCRYPT_KEY` 和显式 `ALLOWED_ORIGINS`。
 - Windows 安装包：GitHub Actions Windows 运行器已完成构建、安装生命周期、PE/哈希和发布资产下载校验；本机未安装 Rust/Cargo，不能替代干净 Windows 的人工升级验收。
 
-## v12.0.1 当前版本
+## v12.3.2 当前版本
+
+- 白屏根因定为 WebView2 渲染进程被安全软件拦截；壳加看门狗 + 自动兼容重启，CI 增加前端渲染校验，避免「只验后端全绿、装出来白屏」再次发生。
+- 首页版本号改为启动时读 `/api/version`，不再写死 12.0.1。
+- 批量资产清单前置校验：`--check-targets` / `--check-timeout` / `--write-reachable` / `--write-unreachable`，先看清单可达性再发检测 payload。
+- OAST 支持 Null / HttpJson / Interactsh 三种回连通道，附部署与验证文档。
+- Windows 安装包 CI 全绿，本机自动重启链路验收通过。
+
+### 早期版本（v12.0.1 及以前）
 
 - 认证态双账号比较增加响应大小限制、JSON 字段差异和结构化脱敏证据
 - 业务流程分析增加状态回退、流程转移记录和复测状态计数
