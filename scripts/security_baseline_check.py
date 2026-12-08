@@ -167,7 +167,9 @@ def check_hardcoded_secrets() -> CheckResult:
     suspicious: list[str] = []
     scanned = 0
     skipped_roots = {"node_modules", "__pycache__", ".git", "static", "dist", "artifacts", ".pytest_cache"}
-    skipped_names = {"test", "tests", "scripts", "benchmark_reports"}
+    # ``app/ctf`` 是靶场自带的虚拟靶站：里面故意写满了假口令、假 SQL 拼接、
+    # 假 token，用来教学。把它排除掉，否则基线检查会把教学素材当成真密钥。
+    skipped_names = {"test", "tests", "scripts", "benchmark_reports", "ctf"}
     for pattern in ("*.py", "*.js", "*.ts", "*.yml", "*.yaml", "*.toml"):
         for path in PROJECT_ROOT.rglob(pattern):
             # 跳过依赖目录、测试与构建产物，避免把测试密码和示例配置当作真实密钥
