@@ -2970,6 +2970,12 @@ color: #bbbbbb;
 .home-hero-actions { display: flex; gap: 8px; margin-bottom: 14px; }
 .home-hero-icon { width: 32px; height: 32px; border-radius: 2px; border: 1px solid #555555; background: #45494a; color: #bbbbbb; cursor: pointer; font-size: 16px; display:flex; align-items:center; justify-content:center; }
 .home-hero-footer { margin-top: 2px; padding: 8px 12px; border-radius: 2px; background: #313335; color: #808080; font-size: 12px; max-width: 760px; border: 1px solid #555555; }
+
+/* 风险趋势容器。有数据时给够高度画图；没数据时收成一行提示，
+   不留一块 120px 的空白（未登录、新账号进首页时会看到两块空壳叠在一起）。 */
+.trend-box { min-height: 120px; display: flex; align-items: center; justify-content: center; color: var(--text-secondary); font-size: 12px; text-align: center; }
+.trend-box.is-empty { min-height: 0; padding: 12px 0; }
+.trend-box svg { max-width: 100%; height: auto; }
 @media (max-width: 900px) { .bottom-nav { width: 70px; } .page { padding-left: 90px; } .nav-item { padding: 12px 4px; font-size: 10px; } .nav-item svg { width: 18px; height: 18px; } }
 @media (max-width: 640px) { .bottom-nav { width: 64px; } .page { padding-left: 76px; padding-right: 12px; } .home-hero-title { font-size: 30px; } .home-hero-version { font-size: 12px; } }
 

@@ -504,12 +504,12 @@ function updateScanCreditsHint() {
 
 // ----- loadDashboard -----
 function loadDashboard() {
-  let overview = document.getElementById('dashboard-overview');
+  let overview = document.getElementById('home-stats-overview');
   if (!isLoggedIn()) {
     if (overview) overview.style.display = 'none';
     return;
   }
-  if (overview) overview.style.display = 'grid';
+  if (overview) overview.style.display = 'block';
   showHomeOnboarding();
   updateScanCreditsHint();
   authFetch('/api/dashboard').then(function(r) { return r.json(); }).then(function(data) {
@@ -521,14 +521,14 @@ function loadDashboard() {
     if (el2) el2.textContent = data.high_risk_count || 0;
     if (el3) el3.textContent = data.fixed_count || 0;
     if (el4 && data.recent_scans && data.recent_scans.length > 0) {
-      el4.textContent = data.recent_scans[0].score || '-';
+      el4.textContent = data.recent_scans[0].score || '--';
     } else if (el4) {
-      el4.textContent = '-';
+      el4.textContent = '--';
     }
   }).catch(function() {});
-  // Vuln Sentinel: 加载安全趋势
-  loadTrend();
-  // 加载顶部风险趋势图（7天/30天切换）
+  // 首页只留一套趋势图（#trend-chart 的 SVG）。旧的 #trend-panel + canvas
+  // 那套已经在模板里删掉——它登录后无条件 display:block，无数据时是一个
+  // 200px 高的空黑块，比"没有图"更难看，而且和下面的趋势卡完全重复。
   loadTrendChart(30);
 }
 
@@ -4533,12 +4533,14 @@ window.loadTrendChart = function(days) {
 
   apiGet('/api/trend?limit=' + days).then(function(data) {
     if (!data || !data.success) {
+      container.classList.add('is-empty');
       container.innerHTML = '<span>暂无趋势数据</span>';
       return;
     }
     let series = data.data && data.data.series ? data.data.series : {};
     let urls = Object.keys(series);
     if (urls.length === 0) {
+      container.classList.add('is-empty');
       container.innerHTML = '<span>扫描几个目标后，即可查看分数变化趋势。</span>';
       return;
     }
@@ -4561,6 +4563,7 @@ window.loadTrendChart = function(days) {
     });
 
     if (totalPoints === 0) {
+      container.classList.add('is-empty');
       container.innerHTML = '<span>扫描几个目标后，即可查看分数变化趋势。</span>';
       return;
     }
@@ -4570,8 +4573,10 @@ window.loadTrendChart = function(days) {
       return Math.round(daily[k].sum / daily[k].count);
     });
 
+    container.classList.remove('is-empty');
     container.innerHTML = buildTrendSvg(points, labels, days);
   }).catch(function(e) {
+    container.classList.add('is-empty');
     container.innerHTML = '<span>加载趋势失败，请稍后重试</span>';
   });
 };

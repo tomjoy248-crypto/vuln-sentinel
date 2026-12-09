@@ -357,56 +357,56 @@ export const APP_TEMPLATE = `</head>
 
     </div>
 
-    <div id="dashboard-overview" style="display:none;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px">
+  <!-- 核心数据总览（未登录时隐藏；登录后显示真实累计值） -->
 
-      <div class="stat-card" style="background:#313335;padding:12px;border:1px solid #555555;border-radius:2px;text-align:center"><div style="font-family:'JetBrains Mono','Consolas','Monaco','Courier New',monospace;font-size:22px;font-weight:600;color:#4b6eaf" id="stat-total">-</div><div style="font-size:11px;color:#808080;margin-top:6px;text-transform:uppercase;letter-spacing:0.3px">总扫描次数</div></div>
+  <div class="card fade-in-up dashboard-stats" id="home-stats-overview" style="margin-top:14px;padding:12px;background:#3c3f41;border:1px solid #555555;display:none">
 
-      <div class="stat-card" style="background:#313335;padding:12px;border:1px solid #555555;border-radius:2px;text-align:center"><div style="font-family:'JetBrains Mono','Consolas','Monaco','Courier New',monospace;font-size:22px;font-weight:600;color:#c75450" id="stat-high">-</div><div style="font-size:11px;color:#808080;margin-top:6px;text-transform:uppercase;letter-spacing:0.3px">高风险</div></div>
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;text-align:center">
 
-      <div class="stat-card" style="background:#313335;padding:12px;border:1px solid #555555;border-radius:2px;text-align:center"><div style="font-family:'JetBrains Mono','Consolas','Monaco','Courier New',monospace;font-size:22px;font-weight:600;color:#73c990" id="stat-fixed">-</div><div style="font-size:11px;color:#808080;margin-top:6px;text-transform:uppercase;letter-spacing:0.3px">已修复</div></div>
+      <div class="stat-cell">
 
-      <div class="stat-card" style="background:#313335;padding:12px;border:1px solid #555555;border-radius:2px;text-align:center"><div style="font-family:'JetBrains Mono','Consolas','Monaco','Courier New',monospace;font-size:22px;font-weight:600;color:#f0a732" id="stat-score">-</div><div style="font-size:11px;color:#808080;margin-top:6px;text-transform:uppercase;letter-spacing:0.3px">最近评分</div></div>
+        <div class="stat-value" style="color:#73c990" id="home-stat-scan-count">0</div>
 
-    </div>
+        <div class="stat-label">总扫描次数</div>
 
+        <div class="stat-sub">真实运行记录</div>
 
+      </div>
 
-    <!-- 11-S: 安全趋势面板 -->
+      <div class="stat-cell">
 
-    <div id="trend-panel" style="display:none;margin-bottom:20px">
+        <div class="stat-value" style="color:#4b6eaf" id="home-stat-high-risk">0</div>
 
-      <div class="card" style="padding:16px">
+        <div class="stat-label">高风险发现</div>
 
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
+        <div class="stat-sub">需要优先处理</div>
 
-          <div style="display:flex;align-items:center;gap:8px">
+      </div>
 
-            <h3 style="margin:0;font-size:15px;font-weight:700">安全评分趋势</h3>
+      <div class="stat-cell">
 
-          </div>
+        <div class="stat-value" style="color:#f0a732" id="home-stat-fixed-count">0</div>
 
-          <div id="trend-summary" style="display:flex;gap:12px;flex-wrap:wrap"></div>
+        <div class="stat-label">已修复项</div>
 
-        </div>
+        <div class="stat-sub">复测确认关闭</div>
 
-        <div id="trend-chart-container" style="position:relative;width:100%;height:200px;background:#313335;border:1px solid #555555;border-radius:2px;overflow:hidden">
+      </div>
 
-          <canvas id="trend-canvas" style="width:100%;height:100%"></canvas>
+      <div class="stat-cell">
 
-          <div id="trend-empty" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--text-secondary);font-size:13px">暂无扫描数据，完成首次扫描后即可查看趋势</div>
+        <div class="stat-value" style="color:#c75450" id="home-stat-score">--</div>
 
-        </div>
+        <div class="stat-label">最近评分</div>
 
-        <div id="trend-legend" style="display:flex;gap:12px;margin-top:10px;flex-wrap:wrap"></div>
+        <div class="stat-sub">最近一次扫描</div>
 
       </div>
 
     </div>
 
+  </div>
 
-
-    <!-- Step 1: Input URL -->
-  </section>
 
 
   <!-- 风险趋势图 -->
@@ -427,7 +427,7 @@ export const APP_TEMPLATE = `</head>
 
     </div>
 
-    <div id="trend-chart" style="min-height:120px;display:flex;align-items:center;justify-content:center;color:var(--text-secondary);font-size:12px">扫描几个目标后，即可查看分数变化趋势。</div>
+    <div id="trend-chart" class="trend-box is-empty">扫描几个目标后，即可查看分数变化趋势。</div>
 
   </div>
 
@@ -482,58 +482,6 @@ export const APP_TEMPLATE = `</head>
         <div style="font-size:12px;font-weight:700;color:var(--text-primary);margin-bottom:4px">闭环能力</div>
 
         <div style="font-size:12px;color:var(--text-secondary);line-height:1.6">扫描、证据、修复、验证、工单、复测一条线打通</div>
-
-      </div>
-
-    </div>
-
-  </div>
-
-
-
-  <!-- 核心数据总览 -->
-
-  <div class="card fade-in-up dashboard-stats" style="margin-top:14px;padding:12px;background:#3c3f41;border:1px solid #555555">
-
-    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;text-align:center">
-
-      <div class="stat-cell">
-
-        <div class="stat-value" style="color:#73c990" id="home-stat-scan-count">-</div>
-
-        <div class="stat-label">总扫描次数</div>
-
-        <div class="stat-sub">真实运行记录</div>
-
-      </div>
-
-      <div class="stat-cell">
-
-        <div class="stat-value" style="color:#4b6eaf" id="home-stat-high-risk">-</div>
-
-        <div class="stat-label">高风险发现</div>
-
-        <div class="stat-sub">需要优先处理</div>
-
-      </div>
-
-      <div class="stat-cell">
-
-        <div class="stat-value" style="color:#f0a732" id="home-stat-fixed-count">-</div>
-
-        <div class="stat-label">已修复项</div>
-
-        <div class="stat-sub">复测确认关闭</div>
-
-      </div>
-
-      <div class="stat-cell">
-
-        <div class="stat-value" style="color:#c75450" id="home-stat-score">-</div>
-
-        <div class="stat-label">最近评分</div>
-
-        <div class="stat-sub">最近一次扫描</div>
 
       </div>
 
