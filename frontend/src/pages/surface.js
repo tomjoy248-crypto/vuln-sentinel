@@ -43,6 +43,9 @@ async function onRun() {
 
 function render(s) {
   document.getElementById('sf-result').style.display = 'block';
+  // 有结果就把「测绘范围」说明收起来，避免结果下面还挂着一屏介绍
+  const about = document.getElementById('sf-about');
+  if (about) about.style.display = 'none';
 
   const sub = document.getElementById('sf-sub');
   document.getElementById('sf-cnt-sub').textContent = s.summary.subdomain_count;

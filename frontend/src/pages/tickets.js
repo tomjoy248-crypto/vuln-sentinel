@@ -212,6 +212,28 @@ export function loadTickets() {
   });
 }
 
+/**
+ * 四个状态页签各自带一个计数。
+ * 之前页签只有文字，切过去才知道有没有工单；空态页又是一整屏空白，
+ * 用户根本分不清「这个状态没工单」和「工单加载失败」。
+ */
+const TAB_LABELS = { pending: '待修复', in_progress: '修复中', fixed: '已修复', ignored: '已忽略' };
+
+export function renderTicketTabCounts() {
+  let all = (ticketService.getAllTickets && ticketService.getAllTickets()) || [];
+  let counts = { pending: 0, in_progress: 0, fixed: 0, ignored: 0 };
+  all.forEach(function (t) {
+    if (counts[t.status] !== undefined) counts[t.status] += 1;
+  });
+  document.querySelectorAll('.ticket-tab').forEach(function (tab) {
+    let status = tab.dataset.status;
+    let label = TAB_LABELS[status];
+    if (!label) return;
+    let n = counts[status] || 0;
+    tab.innerHTML = escapeHtml(label) + '<span class="ticket-tab-count' + (n === 0 ? ' is-zero' : '') + '">' + n + '</span>';
+  });
+}
+
 export function renderTickets() {
   let list = document.getElementById('ticket-list');
   let empty = document.getElementById('ticket-empty');
@@ -220,6 +242,7 @@ export function renderTickets() {
   let detailPanel = document.getElementById('ticket-detail-panel');
   if (!list) return;
 
+  renderTicketTabCounts();
   let tickets = ticketService.getFilteredTickets();
   if (tickets.length === 0) {
     list.innerHTML = '';

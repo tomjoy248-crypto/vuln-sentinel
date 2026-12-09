@@ -35,6 +35,21 @@ export function getScoreColor(score) {
   return '#c75450';
 }
 
+/**
+ * 统计卡数值的统一写法：没有数据时显示 " -- "，0 也按中性色画。
+ * 之前每张卡各自写死颜色，新用户打开首页是 0/0/0/--，其中 "--" 涂成红色、
+ * 0 涂成橙色，一屏像是出了故障；空白和真实数字必须一眼能分开。
+ */
+export function setStatNumber(el, value, filledColor) {
+  if (!el) return;
+  const blank = value === null || value === undefined || value === '' ||
+    value === '--' || value === '-';
+  const numeric = Number(value);
+  el.textContent = blank ? '--' : String(value);
+  const shouldDim = blank || (!isNaN(numeric) && numeric === 0);
+  el.style.color = shouldDim ? 'var(--text-secondary)' : (filledColor || 'var(--text)');
+}
+
 export function getScoreGradient(score) {
   score = parseInt(score, 10);
   if (isNaN(score)) score = 0;

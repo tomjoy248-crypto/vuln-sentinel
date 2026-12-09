@@ -4,7 +4,7 @@ import {
   escapeHtml, escapeAttr, getScoreColor, getScoreGradient, getRiskColor, getRiskClass,
   getHost, copyToClipboard, safeGetElement, safeSetText, safeSetHtml, safeSetValue,
   safeSetDisplay, renderEvidence, extractError, friendlyError, setButtonLoading, renderPagination,
-  isPaymentRequired, paymentRequiredMessage
+  isPaymentRequired, paymentRequiredMessage, setStatNumber
 } from '../utils.js';
 
 import { showToast } from '../components/Toast.js';
@@ -173,7 +173,7 @@ function renderRadarChart(data) {
 
 // ----- simulateCSRF -----
 function simulateCSRF(target) {
-  let out = document.getElementById('attack-演示-result');
+  let out = document.getElementById('attack-demo-result');
   if (!out) return;
   out.innerHTML = '<div style="background:#3c3f41;border:1px solid rgba(199,84,80,0.3);border-radius:2px;padding:14px;animation:fadeInUp 0.4s">' +
     '<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">' +
@@ -196,7 +196,7 @@ function simulateCSRF(target) {
 
 // ----- simulateXSS -----
 function simulateXSS(target) {
-  let out = document.getElementById('attack-演示-result');
+  let out = document.getElementById('attack-demo-result');
   if (!out) return;
   out.innerHTML = '<div style="background:#3c3f41;border:1px solid rgba(240,167,50,0.3);border-radius:2px;padding:14px;animation:fadeInUp 0.4s">' +
     '<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">' +
@@ -218,7 +218,7 @@ function simulateXSS(target) {
 
 // ----- simulateClickjacking -----
 function simulateClickjacking(target) {
-  let out = document.getElementById('attack-演示-result');
+  let out = document.getElementById('attack-demo-result');
   if (!out) return;
   out.innerHTML = '<div style="background:#3c3f41;border:1px solid rgba(168,85,247,0.3);border-radius:2px;padding:14px;animation:fadeInUp 0.4s">' +
     '<div style="display:flex;align-items:center;gap:8px;margin-bottom:10px">' +
@@ -533,14 +533,14 @@ function loadDashboard() {
     let el2 = document.getElementById('home-stat-high-risk');
     let el3 = document.getElementById('home-stat-fixed-count');
     let el4 = document.getElementById('home-stat-score');
-    if (el1) el1.textContent = data.total_scans || 0;
-    if (el2) el2.textContent = data.high_risk_count || 0;
-    if (el3) el3.textContent = data.fixed_count || 0;
-    if (el4 && data.recent_scans && data.recent_scans.length > 0) {
-      el4.textContent = data.recent_scans[0].score || '--';
-    } else if (el4) {
-      el4.textContent = '--';
-    }
+    // 0 和 "--" 都走中性色：新用户首页不该被一片红/橙当成故障现场。
+    setStatNumber(el1, data.total_scans, 'var(--primary)');
+    setStatNumber(el2, data.high_risk_count, '#c75450');
+    setStatNumber(el3, data.fixed_count, '#73c990');
+    let recent = data.recent_scans && data.recent_scans.length > 0
+      ? data.recent_scans[0].score
+      : null;
+    setStatNumber(el4, recent, typeof recent === 'number' ? getScoreColor(recent) : null);
   }).catch(function() {});
   // 首页只留一套趋势图（#trend-chart 的 SVG）。旧的 #trend-panel + canvas
   // 那套已经在模板里删掉——它登录后无条件 display:block，无数据时是一个
@@ -2721,7 +2721,7 @@ function renderResult(data) {
   html += '<div style="font-size:13px;font-weight:600;color:var(--text-primary)">Clickjacking</div>';
   html += '<div style="font-size:11px;font-weight:400;color:#c084fc">点击劫持</div></button>';
   html += '</div>';
-  html += '<div id="attack-演示-result" style="margin-top:14px"></div>';
+  html += '<div id="attack-demo-result" style="margin-top:14px"></div>';
   html += '</div>';
 
   //  评分解读（专业版）
@@ -4425,9 +4425,9 @@ function restoreScanFromHistory(index) {
 // ----- updateProfileStats -----
 function updateProfileStats() {
   if (!isLoggedIn()) {
-    safeSetText('stat-scan-count', '0');
-    safeSetText('stat-avg-score', '-');
-    safeSetText('stat-fixed-count', '0');
+    setStatNumber(document.getElementById('stat-scan-count'), null);
+    setStatNumber(document.getElementById('stat-avg-score'), null);
+    setStatNumber(document.getElementById('stat-fixed-count'), null);
     return;
   }
   authFetch('/api/history?limit=50').then(function(resp) { return resp.json(); }).then(function(data) {
@@ -4439,17 +4439,16 @@ function updateProfileStats() {
     let scanCount = document.getElementById('stat-scan-count');
     let avgEl = document.getElementById('stat-avg-score');
     let fixedCount = document.getElementById('stat-fixed-count');
-    if (scanCount) scanCount.textContent = stats.scan_count || history.length;
-    if (avgEl) {
-      if (history.length === 0) {
-        avgEl.textContent = '-';
-      } else {
-        let sum = history.reduce(function(a, b) { return a + (b.score || 0); }, 0);
-        avgEl.textContent = Math.round(sum / history.length);
-      }
+    setStatNumber(scanCount, stats.scan_count || history.length, 'var(--primary)');
+    let avg = null;
+    if (history.length > 0) {
+      let sum = history.reduce(function(a, b) { return a + (b.score || 0); }, 0);
+      avg = Math.round(sum / history.length);
     }
+    // 平均评分和首页「最近评分」用同一套色阶，避免两页对同一件事给出两种颜色。
+    setStatNumber(avgEl, avg, avg === null ? null : getScoreColor(avg));
     // 已修复数：取后端真实统计（同 URL 的相邻两次扫描 diff 累计）
-    if (fixedCount) fixedCount.textContent = stats.fixed_count || 0;
+    setStatNumber(fixedCount, stats.fixed_count || 0, '#73c990');
   }).catch(function() {});
 }
 

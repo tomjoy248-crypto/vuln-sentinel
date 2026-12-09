@@ -360,6 +360,38 @@ class RedisRateLimiter:
 # ---------------------------------------------------------------------------
 
 
+# 桌面端是「本机 + 单用户」：打开首页就要 /api/dashboard、/api/trend、
+# /api/history、/api/me/credits、/api/alerts 五六个请求，翻两页就顶到
+# 30 次/分，页面上表现成统计数字变「--」、趋势图空白，用户以为是功能坏了。
+# 所以只在「回环地址 + 非生产」时放宽，对外部署保持配置里的原阈值。
+LOCAL_ONLY_RPM_FLOOR = 600
+LOCAL_ONLY_BURST_FLOOR = 60
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def is_local_only_deployment(host: str | None) -> bool:
+    """判断当前实例是否只对本机开放。"""
+    return (host or "").strip().lower() in _LOOPBACK_HOSTS
+
+
+def effective_global_limits(
+    configured_rpm: int,
+    configured_burst: int,
+    host: str | None,
+    is_production: bool,
+) -> tuple[int, int]:
+    """返回全局限流实际生效的 (rpm, burst)。
+
+    除「本机 + 非生产」外一律原样返回配置值，避免把对外服务的防护放松掉。
+    """
+    if is_production or not is_local_only_deployment(host):
+        return configured_rpm, configured_burst
+    return (
+        max(configured_rpm, LOCAL_ONLY_RPM_FLOOR),
+        max(configured_burst, LOCAL_ONLY_BURST_FLOOR),
+    )
+
+
 def create_rate_limiter(
     redis_url: str | None = None,
     default_rpm: int = 60,

@@ -708,16 +708,28 @@ settings = Settings()
 if settings.env == "production" and "PUBLIC_DEMO_ENABLED" not in os.environ:
     settings.public_demo_enabled = False
 core_config.settings = settings
-rate_limiter_module.rate_limiter = rate_limiter_module.create_rate_limiter(
-    settings.redis_url,
-    settings.rate_limit_global_per_minute,
-    10,
-)
 
 # 生产模式判定：ENV=production 或 PRODUCTION=1
 _IS_PRODUCTION = settings.env == "production" or os.environ.get(
     "PRODUCTION", ""
 ).strip() in ("1", "true", "TRUE", "True", "yes", "YES")
+
+# 全局限流阈值。桌面端是「本机 + 单用户」，按配置里的 30 次/分会连点两页就 429，
+# 页面上表现成统计数字变「--」、趋势图空白。放宽规则收在 rate_limiter 里，
+# 只在回环地址 + 非生产生效，对外部署仍按配置值。
+_LOCAL_ONLY_DEPLOYMENT = rate_limiter_module.is_local_only_deployment(settings.host)
+_effective_global_rpm, _effective_global_burst = rate_limiter_module.effective_global_limits(
+    settings.rate_limit_global_per_minute,
+    10,
+    settings.host,
+    _IS_PRODUCTION,
+)
+
+rate_limiter_module.rate_limiter = rate_limiter_module.create_rate_limiter(
+    settings.redis_url,
+    _effective_global_rpm,
+    _effective_global_burst,
+)
 
 # Development mode is not automatically a local-only mode: the default host is
 # 0.0.0.0.  Make accidental network exposure visible at startup.
@@ -1118,7 +1130,7 @@ def risk_level_zh(risk_level: str | None) -> str:
     }.get(str(risk_level or "").strip().lower(), str(risk_level or "未知"))
 
 limiter_global = RateLimiter(
-    settings.rate_limit_global_per_minute, 60, disabled=_TEST_MODE
+    _effective_global_rpm, _effective_global_burst * 6, disabled=_TEST_MODE
 )
 limiter_scan = RateLimiter(settings.rate_limit_scan_per_minute, 60, disabled=_TEST_MODE)
 limiter_scan_standard = RateLimiter(10, 60, disabled=_TEST_MODE)  # 标准模式：10次/分

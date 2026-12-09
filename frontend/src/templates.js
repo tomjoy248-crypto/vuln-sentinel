@@ -245,13 +245,13 @@ export const APP_TEMPLATE = `</head>
 
       <p class="verify-desc">请选择一种验证方式，在目标网站添加以下验证信息：</p>
 
-      <div class="令牌-box">
+      <div class="token-box">
 
         <label>验证 令牌</label>
 
-        <code id="verify-令牌">vuln-sentinel-xxxx</code>
+        <code id="verify-token">vuln-sentinel-xxxx</code>
 
-        <button class="令牌-copy-btn" onclick="copyToken()" aria-label="复制验证令牌">复制</button>
+        <button class="token-copy-btn" onclick="copyToken()" aria-label="复制验证令牌">复制</button>
 
       </div>
 
@@ -363,7 +363,7 @@ export const APP_TEMPLATE = `</head>
 
       <div class="stat-cell">
 
-        <div class="stat-value" style="color:#73c990" id="home-stat-scan-count">0</div>
+        <div class="stat-value" style="color:var(--text-secondary)" id="home-stat-scan-count">--</div>
 
         <div class="stat-label">总扫描次数</div>
 
@@ -373,7 +373,7 @@ export const APP_TEMPLATE = `</head>
 
       <div class="stat-cell">
 
-        <div class="stat-value" style="color:#4b6eaf" id="home-stat-high-risk">0</div>
+        <div class="stat-value" style="color:var(--text-secondary)" id="home-stat-high-risk">--</div>
 
         <div class="stat-label">高风险发现</div>
 
@@ -383,7 +383,7 @@ export const APP_TEMPLATE = `</head>
 
       <div class="stat-cell">
 
-        <div class="stat-value" style="color:#f0a732" id="home-stat-fixed-count">0</div>
+        <div class="stat-value" style="color:var(--text-secondary)" id="home-stat-fixed-count">--</div>
 
         <div class="stat-label">已修复项</div>
 
@@ -393,7 +393,7 @@ export const APP_TEMPLATE = `</head>
 
       <div class="stat-cell">
 
-        <div class="stat-value" style="color:#c75450" id="home-stat-score">--</div>
+        <div class="stat-value" style="color:var(--text-secondary)" id="home-stat-score">--</div>
 
         <div class="stat-label">最近评分</div>
 
@@ -1134,7 +1134,7 @@ export const APP_TEMPLATE = `</head>
 
           <div class="user-label" id="auth-user-role">已登录</div>
 
-          <div class="user-credits" id="user-credits" style="font-size:12px;color:var(--warning);margin-top:4px">额度：--</div>
+          <div class="user-credits" id="user-credits" style="font-size:12px;color:var(--text);margin-top:4px">额度：--</div>
 
         </div>
 
@@ -1156,7 +1156,7 @@ export const APP_TEMPLATE = `</head>
 
       <div style="text-align:center;flex:1">
 
-        <div class="num" id="stat-scan-count" style="color:var(--primary);font-size:18px;font-weight:700">0</div>
+        <div class="num" id="stat-scan-count" style="color:var(--text-secondary);font-size:18px;font-weight:700">--</div>
 
         <div style="font-size:11px;color:var(--text-secondary);margin-top:2px">扫描次数</div>
 
@@ -1164,7 +1164,7 @@ export const APP_TEMPLATE = `</head>
 
       <div style="text-align:center;flex:1;border-left:1px solid var(--border-light);border-right:1px solid var(--border-light)">
 
-        <div class="num" id="stat-avg-score" style="color:var(--success);font-size:18px;font-weight:700">-</div>
+        <div class="num" id="stat-avg-score" style="color:var(--text-secondary);font-size:18px;font-weight:700">--</div>
 
         <div style="font-size:11px;color:var(--text-secondary);margin-top:2px">平均评分</div>
 
@@ -1172,7 +1172,7 @@ export const APP_TEMPLATE = `</head>
 
       <div style="text-align:center;flex:1">
 
-        <div class="num" id="stat-fixed-count" style="color:var(--warning);font-size:18px;font-weight:700">0</div>
+        <div class="num" id="stat-fixed-count" style="color:var(--text-secondary);font-size:18px;font-weight:700">--</div>
 
         <div style="font-size:11px;color:var(--text-secondary);margin-top:2px">已修复</div>
 
@@ -1308,7 +1308,7 @@ export const APP_TEMPLATE = `</head>
 
     <div class="settings-row-static">
 
-      <input type="text" id="api-令牌-input" readonly value="登录后显示 令牌" style="flex:1;background:#2b2b2b;color:var(--text-secondary);font-family:monospace;font-size:11px" />
+      <input type="text" id="api-token-input" readonly value="登录后显示 令牌" style="flex:1;background:#2b2b2b;color:var(--text-secondary);font-family:monospace;font-size:11px" />
 
       <button class="fixer-btn secondary" style="height:32px;padding:0 12px;font-size:12px" onclick="copyApiToken()">复制</button>
 
@@ -1496,11 +1496,11 @@ export const APP_TEMPLATE = `</head>
         </select>
       </div>
 
-      <div class="settings-row" style="margin-top:10px" onclick="toggleSetting(this, 'auto保存')">
+      <div class="settings-row" style="margin-top:10px" onclick="toggleSetting(this, 'auto-save')">
 
         <span data-i18n="autoSave">自动保存扫描结果</span>
 
-        <span class="settings-toggle on" id="setting-auto保存" data-enabled="true"></span>
+        <span class="settings-toggle on" id="setting-auto-save" data-enabled="true"></span>
 
       </div>
 
@@ -2023,6 +2023,16 @@ export const APP_TEMPLATE = `</head>
       </div>
       <label class="sf-check"><input type="checkbox" id="sf-auth" /> 我已获得该目标的书面授权，允许进行主动探测</label>
       <div class="sf-status" id="sf-status"></div>
+    </div>
+    <!-- 空态时页面下半屏本来是空的：把「测什么、怎么用」摊开，比留白有用 -->
+    <div class="sf-card" id="sf-about">
+      <h4 class="sf-title" style="font-size:13px">测绘范围</h4>
+      <div class="sf-grid">
+        <div class="sf-section"><h4>子域枚举</h4><div class="sf-desc" style="margin:0">按常见前缀与证书字段反查，只做解析与存活判断，不爆破。</div></div>
+        <div class="sf-section"><h4>端口与服务</h4><div class="sf-desc" style="margin:0">仅探测常见 Web 端口，读取响应头与服务指纹，不做协议混淆。</div></div>
+        <div class="sf-section"><h4>敏感路径</h4><div class="sf-desc" style="margin:0">检查备份文件、目录索引、调试页等已知暴露位置，命中即记录证据。</div></div>
+        <div class="sf-section"><h4>结果落地</h4><div class="sf-desc" style="margin:0">测绘结果只在本机展示，可对照扫描页做定向体检，不对外发送。</div></div>
+      </div>
     </div>
     <div id="sf-result" style="display:none">
       <div class="sf-card">

@@ -29,6 +29,11 @@ export function setFilter(status) {
   appStore.setState({ ticketFilter: status });
 }
 
+/** 全部工单（不分状态），页签计数用。 */
+export function getAllTickets() {
+  return appStore.getState().tickets || [];
+}
+
 export function getFilteredTickets() {
   const state = appStore.getState();
   return state.tickets.filter(function (t) { return t.status === state.ticketFilter; });

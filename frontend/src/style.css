@@ -1931,6 +1931,34 @@ background: var(--primary);
 color: #fff;
 border-color: var(--primary);
 }
+/* 页签计数：0 用弱色，别把四个 0 当成四个告警 */
+.ticket-tab-count {
+display: inline-block;
+min-width: 20px;
+margin-left: 7px;
+padding: 0 6px;
+border-radius: 10px;
+background: rgba(255,255,255,0.14);
+color: var(--text);
+font-size: 11px;
+font-weight: 600;
+line-height: 17px;
+vertical-align: 1px;
+text-align: center;
+}
+.ticket-tab-count.is-zero {
+background: rgba(255,255,255,0.05);
+color: var(--text-secondary);
+font-weight: 500;
+}
+.ticket-tab.active .ticket-tab-count {
+background: rgba(0,0,0,0.28);
+color: #fff;
+}
+.ticket-tab.active .ticket-tab-count.is-zero {
+background: rgba(0,0,0,0.18);
+color: rgba(255,255,255,0.72);
+}
 .ticket-batch {
 display: flex;
 align-items: center;
@@ -2074,6 +2102,12 @@ cursor: pointer;
 text-align: center;
 padding: 48px 16px;
 color: var(--text-secondary);
+/* 工单页签下面是一整屏高，空态贴在顶上会显得页面没加载完；给个最小高度撑住 */
+min-height: 340px;
+display: flex;
+flex-direction: column;
+align-items: center;
+justify-content: center;
 }
 .ticket-empty-icon { font-size: 40px; margin-bottom: 12px; }
 .ticket-empty-hint { font-size: 12px; color: var(--text-lighter); margin-top: 6px; }
@@ -2973,12 +3007,13 @@ color: #bbbbbb;
 
 /* 风险趋势容器。有数据时给够高度画图；没数据时收成一行提示，
    不留一块 120px 的空白（未登录、新账号进首页时会看到两块空壳叠在一起）。 */
-.scan-subactions { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 10px; }
+/* 次级入口跟着主流程左对齐：居中放在一个全宽按钮下面，看起来像另一段内容 */
+.scan-subactions { display: flex; align-items: center; justify-content: flex-start; gap: 8px; margin-top: 10px; }
 .scan-link { background: none; border: none; padding: 2px 0; font-size: 12px; color: var(--primary); cursor: pointer; font-family: inherit; }
 .scan-link:hover { text-decoration: underline; }
 .scan-link.muted { color: var(--text-secondary); }
 .scan-sep { color: var(--border); font-size: 12px; }
-.scan-hint { margin-top: 6px; text-align: center; font-size: 11px; line-height: 1.6; color: #707070; }
+.scan-hint { margin-top: 6px; text-align: left; font-size: 11px; line-height: 1.6; color: #707070; }
 .trend-box { min-height: 120px; display: flex; align-items: center; justify-content: center; color: var(--text-secondary); font-size: 12px; text-align: center; }
 .trend-box.is-empty { min-height: 0; padding: 12px 0; }
 .trend-box svg { max-width: 100%; height: auto; }

@@ -586,7 +586,7 @@ function toggleSetting(el, key) {
     updateThemeIcon(newState);
   }
   // Real auto-save toggle
-  if (key === 'auto保存') {
+  if (key === 'auto-save') {
     (function(){try{localStorage.setItem('vs_autosave',newState?'1':'0');}catch(e){}})();
   }
   showToast('设置已更新');
