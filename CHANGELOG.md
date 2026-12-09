@@ -49,6 +49,15 @@ JSON 落盘含 routes/calls/issues）。
 - 后端 `1688 passed / 4 skipped`（12.6.7 为 1652，新增 36 例），前端 `131 passed`
 - `dev_contract_audit.py` 全站复扫：165 条路由 / 145 个调用点，0 个 HIGH，1 个 INFO（`findings` 跨端点同名）
 
+### 发布
+
+- CI 48361384628 与发布 48361385030 全绿；安装包 50,508,176 B，SHA256
+  `BE6B436117AE117540F720A0A5A1CD3945BC3DD0C7E1FF315A0BAD4FE94D92F2`
+- 本机静默安装后 `vuln-sentinel-desktop.exe` 资源版本 12.6.8、sidecar `/api/version` 回
+  `{"version":"12.6.8"}`，桌面端首页显示「Version 12.6.8」、无空白区或错位
+- 本轮前端 bundle 哈希与 12.6.7 完全相同（`index-B5YTCyNd.js`，删除的代码本就被
+  tree-shake），界面无可见变化，因此未再做 10 页全量走查
+
 ## [12.6.7] - 2026-12-10
 
 ### 修复 - 靶场第 13 关在界面上打不通（textarea 吃掉 CRLF）
