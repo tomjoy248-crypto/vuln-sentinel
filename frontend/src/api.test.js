@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { API_BASE, authFetch, parseJsonResponse } from './api.js';
+import { API_BASE, authFetch, parseJsonResponse, setConnectBudget } from './api.js';
 
 describe('API_BASE', () => {
   it('should be an empty string for relative paths', () => {
@@ -9,13 +9,15 @@ describe('API_BASE', () => {
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  // 生产环境会为 sidecar 冷启动重试 25 秒，测试里没必要真等
+  setConnectBudget(400);
 });
 
 describe('authFetch', () => {
-  it('retries network errors once before failing', async () => {
+  it('retries network errors before failing', async () => {
     const fetchMock = vi.fn().mockRejectedValue(new Error('network down'));
     vi.stubGlobal('fetch', fetchMock);
-    await expect(authFetch('/api/login', { method: 'POST', body: '{}' })).rejects.toThrow('无法连接扫描服务，请确认本地后端已启动');
+    await expect(authFetch('/api/login', { method: 'POST', body: '{}' })).rejects.toThrow('无法连接扫描服务');
     expect(fetchMock.mock.calls.length).toBeGreaterThan(1);
   });
 

@@ -59,6 +59,14 @@ function delay(ms) {
   return new Promise(function(resolve) { setTimeout(resolve, ms); });
 }
 
+// 本地 sidecar 冷启动要十几秒才开始监听端口。连接层的失败不能直接当成「后端不在」，
+// 先按退避重试一段时间；真的连不上再报错。测试里用 setConnectBudget 调小。
+let CONNECT_BUDGET_MS = 25000;
+
+export function setConnectBudget(ms) {
+  CONNECT_BUDGET_MS = Math.max(0, Number(ms) || 0);
+}
+
 export function getToken() {
   try { return localStorage.getItem('vs_token'); } catch (e) { return null; }
 }
@@ -120,9 +128,10 @@ export async function authFetch(url, options = {}) {
   let lastError = null;
   const retryable = requestCandidates.length > 1;
   const method = String(options.method || 'GET').toUpperCase();
+  const connectStartedAt = Date.now();
   for (const requestUrl of requestCandidates) {
     let attempt = 0;
-    while (attempt < 2) {
+    while (true) {
       try {
         const resp = await fetch(requestUrl, options);
         lastResponse = resp;
@@ -143,26 +152,26 @@ export async function authFetch(url, options = {}) {
         if (resp.status === 401 && !skipAuthExpiry) {
           removeToken();
           try { localStorage.removeItem('vs_username'); } catch (e) {}
-          throw new Error('登录状态已过期，请重新登录后再继续使用扫描功能');
+          const authErr = new Error('登录状态已过期，请重新登录后再继续使用扫描功能');
+          // 登录过期是终态，重试只会把用户多晾 25 秒
+          authErr.noRetry = true;
+          throw authErr;
         }
         return resp;
       } catch (err) {
+        if (err && err.noRetry) throw err;
         lastError = err;
         attempt += 1;
-        if (attempt < 2) {
-          await delay(250);
-          continue;
-        }
-        break;
+        if (Date.now() - connectStartedAt >= CONNECT_BUDGET_MS) break;
+        await delay(Math.min(250 * Math.pow(1.5, attempt - 1), 2500));
       }
     }
   }
 
   if (lastResponse) return lastResponse;
-  if (lastError && lastError.message) {
-    throw new Error('无法连接扫描服务，请确认本地后端已启动');
-  }
-  throw new Error('无法连接扫描服务，请确认本地后端已启动');
+  void lastError;
+  const waited = Math.max(1, Math.round(CONNECT_BUDGET_MS / 1000));
+  throw new Error(`无法连接扫描服务（已等待 ${waited} 秒），请稍后重试或重启应用`);
 }
 
 export async function apiPost(url, body) {

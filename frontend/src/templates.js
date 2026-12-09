@@ -158,213 +158,9 @@ export const APP_TEMPLATE = `</head>
     <h1 class="home-hero-title">Vuln Sentinel Web 安全检测平台</h1>
     <div class="home-hero-version" id="home-hero-version">Version —</div>
 
-    <div class="home-hero-actions">
-      <button onclick="navigateTo('home')" class="home-hero-icon" aria-label="首页">⌂</button>
-      <button onclick="navigateTo('scan')" class="home-hero-icon" aria-label="扫描">↗</button>
-      <button onclick="navigateTo('profile')" class="home-hero-icon" aria-label="账号">◉</button>
-    </div>
 
     <div class="home-hero-footer">仅用于授权范围内的安全检测、交付复测、整改跟踪与持续巡检。复杂登录态、WAF/CDN 与业务流程结果需人工复核。</div>
   </div>
-
-
-
-  <div id="home-onboarding-banner" class="card fade-in-up" style="display:none;margin-top:14px;padding:14px;border:1px solid rgba(75,110,175,0.35);background:linear-gradient(135deg, rgba(75,110,175,0.12), rgba(115,201,144,0.08))">
-
-    <div style="display:flex;justify-content:space-between;gap:16px;align-items:flex-start;flex-wrap:wrap">
-
-      <div style="min-width:240px;flex:1">
-
-        <div style="font-size:13px;font-weight:700;color:var(--text-primary);margin-bottom:6px">3 步开始一次正式检测</div>
-
-        <div style="font-size:12px;color:var(--text-secondary);line-height:1.7">① 输入授权目标并确认范围 → ② 查看风险、证据、影响与整改建议 → ③ 复测、留档并导出正式报告。
-
-        适合客户沟通、交付前验收、持续巡检与复修闭环。</div>
-
-      </div>
-
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-
-        <button onclick="navigateTo('scan')" style="background:var(--primary);color:#fff;border:1px solid var(--primary-dark);padding:8px 14px;border-radius:2px;cursor:pointer;font-size:13px;font-weight:600">开始扫描</button>
-
-        <button onclick="navigateTo('profile')" style="background:rgba(75,110,175,0.12);color:var(--primary);border:1px solid rgba(75,110,175,0.35);padding:8px 14px;border-radius:2px;cursor:pointer;font-size:13px;font-weight:600">账号设置</button>
-
-        <button onclick="navigateTo('audit')" style="background:rgba(115,201,144,0.12);color:#73c990;border:1px solid rgba(115,201,144,0.35);padding:8px 14px;border-radius:2px;cursor:pointer;font-size:13px;font-weight:600">上线审计</button>
-
-        <button onclick="dismissHomeOnboarding()" style="background:transparent;color:var(--text-secondary);border:1px solid var(--border);padding:8px 14px;border-radius:2px;cursor:pointer;font-size:13px">不再提示</button>
-
-      </div>
-
-    </div>
-
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-top:14px">
-
-      <div style="padding:10px 12px;background:rgba(60,63,65,0.7);border:1px solid var(--border);border-radius:2px">
-
-        <div style="font-size:12px;font-weight:700;color:var(--text-primary);margin-bottom:4px">适合谁</div>
-
-        <div style="font-size:12px;color:var(--text-secondary);line-height:1.6">安全团队、研发、运维、甲方安全负责人</div>
-
-      </div>
-
-      <div style="padding:10px 12px;background:rgba(60,63,65,0.7);border:1px solid var(--border);border-radius:2px">
-
-        <div style="font-size:12px;font-weight:700;color:var(--text-primary);margin-bottom:4px">产出什么</div>
-
-        <div style="font-size:12px;color:var(--text-secondary);line-height:1.6">可直接用于客户、管理层与研发协同的正式结果报告</div>
-
-      </div>
-
-      <div style="padding:10px 12px;background:rgba(60,63,65,0.7);border:1px solid var(--border);border-radius:2px">
-
-        <div style="font-size:12px;font-weight:700;color:var(--text-primary);margin-bottom:4px">闭环能力</div>
-
-        <div style="font-size:12px;color:var(--text-secondary);line-height:1.6">扫描、证据、修复、验证、工单、复测一条线打通</div>
-
-      </div>
-
-    </div>
-
-  </div>
-
-
-
-  <!-- 核心数据总览 -->
-
-  <div class="card fade-in-up dashboard-stats" style="margin-top:14px;padding:12px;background:#3c3f41;border:1px solid #555555">
-
-    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;text-align:center">
-
-      <div class="stat-cell">
-
-        <div class="stat-value" style="color:#73c990" id="home-stat-scan-count">-</div>
-
-        <div class="stat-label">总扫描次数</div>
-
-        <div class="stat-sub">真实运行记录</div>
-
-      </div>
-
-      <div class="stat-cell">
-
-        <div class="stat-value" style="color:#4b6eaf" id="home-stat-high-risk">-</div>
-
-        <div class="stat-label">高风险发现</div>
-
-        <div class="stat-sub">需要优先处理</div>
-
-      </div>
-
-      <div class="stat-cell">
-
-        <div class="stat-value" style="color:#f0a732" id="home-stat-fixed-count">-</div>
-
-        <div class="stat-label">已修复项</div>
-
-        <div class="stat-sub">复测确认关闭</div>
-
-      </div>
-
-      <div class="stat-cell">
-
-        <div class="stat-value" style="color:#c75450" id="home-stat-score">-</div>
-
-        <div class="stat-label">最近评分</div>
-
-        <div class="stat-sub">最近一次扫描</div>
-
-      </div>
-
-    </div>
-
-  </div>
-
-
-
-  <!-- 11-S: 技术亮点（最醒目的位置） -->
-
-  <div class="card fade-in-up" style="margin-top:18px;background:#3c3f41;border:1px solid #555555;border-radius:2px;overflow:hidden">
-
-    <!-- 顶部标题栏 -->
-
-    <div style="padding:12px 12px 10px;background:#313335;border-bottom:1px solid #555555">
-
-      <div style="display:flex;align-items:center;gap:10px">
-
-        <div style="flex:1">
-
-          <div style="font-size:13px;font-weight:600;color:#bbbbbb">交付闭环：体检 → 证据定位 → 修复建议 → 复测验证 → 报告留档</div>
-
-          <div style="font-size:11px;color:#808080;margin-top:2px">多平台修复建议 · 证据分层展示 · 导出客户交付报告</div>
-
-        </div>
-
-        <span style="font-size:10px;background:#4b6eaf;color:#fff;padding:2px 8px;border-radius:2px;font-weight:600">11-S 核心能力</span>
-
-      </div>
-
-    </div>
-
-    <!-- 三大技术亮点 -->
-
-    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:#555555;margin:0">
-
-      <div style="padding:12px 10px;background:#3c3f41;text-align:center">
-
-        <div style="font-size:12px;font-weight:600;color:#bbbbbb;margin-bottom:4px">置信度分级</div>
-
-        <div style="font-size:11px;color:#808080;line-height:1.5">高/中/低三级标注<br>辅助优先级排序</div>
-
-      </div>
-
-      <div style="padding:12px 10px;background:#3c3f41;text-align:center">
-
-        <div style="font-size:12px;font-weight:600;color:#bbbbbb;margin-bottom:4px">反馈闭环</div>
-
-          <div style="font-size:11px;color:#808080;line-height:1.5">用户反馈结果<br>持续优化检测模型</div>
-
-      </div>
-
-      <div style="padding:12px 10px;background:#3c3f41;text-align:center">
-
-        <div style="font-size:12px;font-weight:600;color:#bbbbbb;margin-bottom:4px">安全闭环</div>
-
-        <div style="font-size:11px;color:#808080;line-height:1.5">体检 → 风险定位 → 修复建议 → 复测 → 交付</div>
-
-      </div>
-
-    </div>
-
-    <!-- 本地扫描入口（登录后显示） -->
-
-  </div>
-
-
-
-  <!-- 风险趋势图 -->
-
-  <div class="card fade-in-up" style="margin-top:18px">
-
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
-
-      <strong style="font-size:14px;color:var(--text-primary)">风险趋势</strong>
-
-      <div style="display:flex;gap:6px">
-
-        <button onclick="loadTrendChart(7)" class="trend-range" data-days="7" style="padding:4px 10px;min-height:0;font-size:12px;border:1px solid #555555;background:#45494a;border-radius:2px;cursor:pointer;color:#808080;font-family:'JetBrains Mono','Consolas','Monaco','Courier New',monospace">7天</button>
-
-        <button onclick="loadTrendChart(30)" class="trend-range" data-days="30" style="padding:4px 10px;min-height:0;font-size:12px;border:1px solid #555555;background:#45494a;border-radius:2px;cursor:pointer;color:#808080;font-family:'JetBrains Mono','Consolas','Monaco','Courier New',monospace">30天</button>
-
-      </div>
-
-    </div>
-
-    <div id="trend-chart" style="min-height:120px;display:flex;align-items:center;justify-content:center;color:var(--text-secondary);font-size:12px">扫描几个目标后，即可查看分数变化趋势。</div>
-
-  </div>
-
-
-
 
 
   <section id="scan-section" class="scan-section card fade-in-up" style="animation-delay:0.1s">
@@ -376,56 +172,6 @@ export const APP_TEMPLATE = `</head>
 
 
     <!-- 仪表盘概览（已登录时显示） -->
-
-    <div id="dashboard-overview" style="display:none;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px">
-
-      <div class="stat-card" style="background:#313335;padding:12px;border:1px solid #555555;border-radius:2px;text-align:center"><div style="font-family:'JetBrains Mono','Consolas','Monaco','Courier New',monospace;font-size:22px;font-weight:600;color:#4b6eaf" id="stat-total">-</div><div style="font-size:11px;color:#808080;margin-top:6px;text-transform:uppercase;letter-spacing:0.3px">总扫描次数</div></div>
-
-      <div class="stat-card" style="background:#313335;padding:12px;border:1px solid #555555;border-radius:2px;text-align:center"><div style="font-family:'JetBrains Mono','Consolas','Monaco','Courier New',monospace;font-size:22px;font-weight:600;color:#c75450" id="stat-high">-</div><div style="font-size:11px;color:#808080;margin-top:6px;text-transform:uppercase;letter-spacing:0.3px">高风险</div></div>
-
-      <div class="stat-card" style="background:#313335;padding:12px;border:1px solid #555555;border-radius:2px;text-align:center"><div style="font-family:'JetBrains Mono','Consolas','Monaco','Courier New',monospace;font-size:22px;font-weight:600;color:#73c990" id="stat-fixed">-</div><div style="font-size:11px;color:#808080;margin-top:6px;text-transform:uppercase;letter-spacing:0.3px">已修复</div></div>
-
-      <div class="stat-card" style="background:#313335;padding:12px;border:1px solid #555555;border-radius:2px;text-align:center"><div style="font-family:'JetBrains Mono','Consolas','Monaco','Courier New',monospace;font-size:22px;font-weight:600;color:#f0a732" id="stat-score">-</div><div style="font-size:11px;color:#808080;margin-top:6px;text-transform:uppercase;letter-spacing:0.3px">最近评分</div></div>
-
-    </div>
-
-
-
-    <!-- 11-S: 安全趋势面板 -->
-
-    <div id="trend-panel" style="display:none;margin-bottom:20px">
-
-      <div class="card" style="padding:16px">
-
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
-
-          <div style="display:flex;align-items:center;gap:8px">
-
-            <h3 style="margin:0;font-size:15px;font-weight:700">安全评分趋势</h3>
-
-          </div>
-
-          <div id="trend-summary" style="display:flex;gap:12px;flex-wrap:wrap"></div>
-
-        </div>
-
-        <div id="trend-chart-container" style="position:relative;width:100%;height:200px;background:#313335;border:1px solid #555555;border-radius:2px;overflow:hidden">
-
-          <canvas id="trend-canvas" style="width:100%;height:100%"></canvas>
-
-          <div id="trend-empty" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--text-secondary);font-size:13px">暂无扫描数据，完成首次扫描后即可查看趋势</div>
-
-        </div>
-
-        <div id="trend-legend" style="display:flex;gap:12px;margin-top:10px;flex-wrap:wrap"></div>
-
-      </div>
-
-    </div>
-
-
-
-    <!-- Step 1: Input URL -->
 
     <div id="verify-step-1" class="verify-step">
 
@@ -611,10 +357,249 @@ export const APP_TEMPLATE = `</head>
 
     </div>
 
+    <div id="dashboard-overview" style="display:none;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px">
+
+      <div class="stat-card" style="background:#313335;padding:12px;border:1px solid #555555;border-radius:2px;text-align:center"><div style="font-family:'JetBrains Mono','Consolas','Monaco','Courier New',monospace;font-size:22px;font-weight:600;color:#4b6eaf" id="stat-total">-</div><div style="font-size:11px;color:#808080;margin-top:6px;text-transform:uppercase;letter-spacing:0.3px">总扫描次数</div></div>
+
+      <div class="stat-card" style="background:#313335;padding:12px;border:1px solid #555555;border-radius:2px;text-align:center"><div style="font-family:'JetBrains Mono','Consolas','Monaco','Courier New',monospace;font-size:22px;font-weight:600;color:#c75450" id="stat-high">-</div><div style="font-size:11px;color:#808080;margin-top:6px;text-transform:uppercase;letter-spacing:0.3px">高风险</div></div>
+
+      <div class="stat-card" style="background:#313335;padding:12px;border:1px solid #555555;border-radius:2px;text-align:center"><div style="font-family:'JetBrains Mono','Consolas','Monaco','Courier New',monospace;font-size:22px;font-weight:600;color:#73c990" id="stat-fixed">-</div><div style="font-size:11px;color:#808080;margin-top:6px;text-transform:uppercase;letter-spacing:0.3px">已修复</div></div>
+
+      <div class="stat-card" style="background:#313335;padding:12px;border:1px solid #555555;border-radius:2px;text-align:center"><div style="font-family:'JetBrains Mono','Consolas','Monaco','Courier New',monospace;font-size:22px;font-weight:600;color:#f0a732" id="stat-score">-</div><div style="font-size:11px;color:#808080;margin-top:6px;text-transform:uppercase;letter-spacing:0.3px">最近评分</div></div>
+
+    </div>
+
+
+
+    <!-- 11-S: 安全趋势面板 -->
+
+    <div id="trend-panel" style="display:none;margin-bottom:20px">
+
+      <div class="card" style="padding:16px">
+
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px">
+
+          <div style="display:flex;align-items:center;gap:8px">
+
+            <h3 style="margin:0;font-size:15px;font-weight:700">安全评分趋势</h3>
+
+          </div>
+
+          <div id="trend-summary" style="display:flex;gap:12px;flex-wrap:wrap"></div>
+
+        </div>
+
+        <div id="trend-chart-container" style="position:relative;width:100%;height:200px;background:#313335;border:1px solid #555555;border-radius:2px;overflow:hidden">
+
+          <canvas id="trend-canvas" style="width:100%;height:100%"></canvas>
+
+          <div id="trend-empty" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--text-secondary);font-size:13px">暂无扫描数据，完成首次扫描后即可查看趋势</div>
+
+        </div>
+
+        <div id="trend-legend" style="display:flex;gap:12px;margin-top:10px;flex-wrap:wrap"></div>
+
+      </div>
+
+    </div>
+
+
+
+    <!-- Step 1: Input URL -->
   </section>
 
 
+  <!-- 风险趋势图 -->
 
+  <div class="card fade-in-up" style="margin-top:18px">
+
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+
+      <strong style="font-size:14px;color:var(--text-primary)">风险趋势</strong>
+
+      <div style="display:flex;gap:6px">
+
+        <button onclick="loadTrendChart(7)" class="trend-range" data-days="7" style="padding:4px 10px;min-height:0;font-size:12px;border:1px solid #555555;background:#45494a;border-radius:2px;cursor:pointer;color:#808080;font-family:'JetBrains Mono','Consolas','Monaco','Courier New',monospace">7天</button>
+
+        <button onclick="loadTrendChart(30)" class="trend-range" data-days="30" style="padding:4px 10px;min-height:0;font-size:12px;border:1px solid #555555;background:#45494a;border-radius:2px;cursor:pointer;color:#808080;font-family:'JetBrains Mono','Consolas','Monaco','Courier New',monospace">30天</button>
+
+      </div>
+
+    </div>
+
+    <div id="trend-chart" style="min-height:120px;display:flex;align-items:center;justify-content:center;color:var(--text-secondary);font-size:12px">扫描几个目标后，即可查看分数变化趋势。</div>
+
+  </div>
+
+  <div id="home-onboarding-banner" class="card fade-in-up" style="display:none;margin-top:14px;padding:14px;border:1px solid rgba(75,110,175,0.35);background:linear-gradient(135deg, rgba(75,110,175,0.12), rgba(115,201,144,0.08))">
+
+    <div style="display:flex;justify-content:space-between;gap:16px;align-items:flex-start;flex-wrap:wrap">
+
+      <div style="min-width:240px;flex:1">
+
+        <div style="font-size:13px;font-weight:700;color:var(--text-primary);margin-bottom:6px">3 步开始一次正式检测</div>
+
+        <div style="font-size:12px;color:var(--text-secondary);line-height:1.7">① 输入授权目标并确认范围 → ② 查看风险、证据、影响与整改建议 → ③ 复测、留档并导出正式报告。
+
+        适合客户沟通、交付前验收、持续巡检与复修闭环。</div>
+
+      </div>
+
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+
+        <button onclick="navigateTo('scan')" style="background:var(--primary);color:#fff;border:1px solid var(--primary-dark);padding:8px 14px;border-radius:2px;cursor:pointer;font-size:13px;font-weight:600">开始扫描</button>
+
+        <button onclick="navigateTo('profile')" style="background:rgba(75,110,175,0.12);color:var(--primary);border:1px solid rgba(75,110,175,0.35);padding:8px 14px;border-radius:2px;cursor:pointer;font-size:13px;font-weight:600">账号设置</button>
+
+        <button onclick="navigateTo('audit')" style="background:rgba(115,201,144,0.12);color:#73c990;border:1px solid rgba(115,201,144,0.35);padding:8px 14px;border-radius:2px;cursor:pointer;font-size:13px;font-weight:600">上线审计</button>
+
+        <button onclick="dismissHomeOnboarding()" style="background:transparent;color:var(--text-secondary);border:1px solid var(--border);padding:8px 14px;border-radius:2px;cursor:pointer;font-size:13px">不再提示</button>
+
+      </div>
+
+    </div>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin-top:14px">
+
+      <div style="padding:10px 12px;background:rgba(60,63,65,0.7);border:1px solid var(--border);border-radius:2px">
+
+        <div style="font-size:12px;font-weight:700;color:var(--text-primary);margin-bottom:4px">适合谁</div>
+
+        <div style="font-size:12px;color:var(--text-secondary);line-height:1.6">安全团队、研发、运维、甲方安全负责人</div>
+
+      </div>
+
+      <div style="padding:10px 12px;background:rgba(60,63,65,0.7);border:1px solid var(--border);border-radius:2px">
+
+        <div style="font-size:12px;font-weight:700;color:var(--text-primary);margin-bottom:4px">产出什么</div>
+
+        <div style="font-size:12px;color:var(--text-secondary);line-height:1.6">可直接用于客户、管理层与研发协同的正式结果报告</div>
+
+      </div>
+
+      <div style="padding:10px 12px;background:rgba(60,63,65,0.7);border:1px solid var(--border);border-radius:2px">
+
+        <div style="font-size:12px;font-weight:700;color:var(--text-primary);margin-bottom:4px">闭环能力</div>
+
+        <div style="font-size:12px;color:var(--text-secondary);line-height:1.6">扫描、证据、修复、验证、工单、复测一条线打通</div>
+
+      </div>
+
+    </div>
+
+  </div>
+
+
+
+  <!-- 核心数据总览 -->
+
+  <div class="card fade-in-up dashboard-stats" style="margin-top:14px;padding:12px;background:#3c3f41;border:1px solid #555555">
+
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;text-align:center">
+
+      <div class="stat-cell">
+
+        <div class="stat-value" style="color:#73c990" id="home-stat-scan-count">-</div>
+
+        <div class="stat-label">总扫描次数</div>
+
+        <div class="stat-sub">真实运行记录</div>
+
+      </div>
+
+      <div class="stat-cell">
+
+        <div class="stat-value" style="color:#4b6eaf" id="home-stat-high-risk">-</div>
+
+        <div class="stat-label">高风险发现</div>
+
+        <div class="stat-sub">需要优先处理</div>
+
+      </div>
+
+      <div class="stat-cell">
+
+        <div class="stat-value" style="color:#f0a732" id="home-stat-fixed-count">-</div>
+
+        <div class="stat-label">已修复项</div>
+
+        <div class="stat-sub">复测确认关闭</div>
+
+      </div>
+
+      <div class="stat-cell">
+
+        <div class="stat-value" style="color:#c75450" id="home-stat-score">-</div>
+
+        <div class="stat-label">最近评分</div>
+
+        <div class="stat-sub">最近一次扫描</div>
+
+      </div>
+
+    </div>
+
+  </div>
+
+
+
+  <!-- 11-S: 技术亮点（最醒目的位置） -->
+
+  <div class="card fade-in-up" style="margin-top:18px;background:#3c3f41;border:1px solid #555555;border-radius:2px;overflow:hidden">
+
+    <!-- 顶部标题栏 -->
+
+    <div style="padding:12px 12px 10px;background:#313335;border-bottom:1px solid #555555">
+
+      <div style="display:flex;align-items:center;gap:10px">
+
+        <div style="flex:1">
+
+          <div style="font-size:13px;font-weight:600;color:#bbbbbb">交付闭环：体检 → 证据定位 → 修复建议 → 复测验证 → 报告留档</div>
+
+          <div style="font-size:11px;color:#808080;margin-top:2px">多平台修复建议 · 证据分层展示 · 导出客户交付报告</div>
+
+        </div>
+
+        <span style="font-size:10px;background:#4b6eaf;color:#fff;padding:2px 8px;border-radius:2px;font-weight:600">11-S 核心能力</span>
+
+      </div>
+
+    </div>
+
+    <!-- 三大技术亮点 -->
+
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:#555555;margin:0">
+
+      <div style="padding:12px 10px;background:#3c3f41;text-align:center">
+
+        <div style="font-size:12px;font-weight:600;color:#bbbbbb;margin-bottom:4px">置信度分级</div>
+
+        <div style="font-size:11px;color:#808080;line-height:1.5">高/中/低三级标注<br>辅助优先级排序</div>
+
+      </div>
+
+      <div style="padding:12px 10px;background:#3c3f41;text-align:center">
+
+        <div style="font-size:12px;font-weight:600;color:#bbbbbb;margin-bottom:4px">反馈闭环</div>
+
+          <div style="font-size:11px;color:#808080;line-height:1.5">用户反馈结果<br>持续优化检测模型</div>
+
+      </div>
+
+      <div style="padding:12px 10px;background:#3c3f41;text-align:center">
+
+        <div style="font-size:12px;font-weight:600;color:#bbbbbb;margin-bottom:4px">安全闭环</div>
+
+        <div style="font-size:11px;color:#808080;line-height:1.5">体检 → 风险定位 → 修复建议 → 复测 → 交付</div>
+
+      </div>
+
+    </div>
+
+    <!-- 本地扫描入口（登录后显示） -->
+
+  </div>
   <!-- 公开样例报告 -->
 
   <div class="card public-report-card" id="public-report-card" style="margin-top:18px">
