@@ -215,19 +215,17 @@ export const APP_TEMPLATE = `</head>
 
       <button class="scan-btn" id="scan-btn-step1" onclick="startScanDirect()" disabled>开始体检并生成报告</button>
 
-      <div style="text-align:center;margin-top:10px">
+      <div class="scan-subactions">
 
-        <button onclick="goVerifyStep2()" style="background:none;border:none;color:var(--primary);font-size:13px;padding:8px;cursor:pointer">域名归属验证（推荐）</button>
+        <button class="scan-link" onclick="goVerifyStep2()">域名归属验证（推荐）</button>
 
-        <div style="font-size:12px;color:var(--text-secondary);margin-top:4px">快速演示仅适用于自有目标或授权场景，正式交付建议完成归属验证与复测留档</div>
+        <span class="scan-sep">·</span>
 
-      </div>
-
-      <div style="text-align:center;margin-top:8px">
-
-        <button onclick="showBatchScanModal()" style="background:none;border:1px dashed var(--border);color:var(--text-secondary);padding:8px 16px;border-radius:2px;cursor:pointer;font-size:12px;width:100%">批量体检（一次最多 5 个 URL，适合交付前巡检）</button>
+        <button class="scan-link muted" onclick="showBatchScanModal()">批量体检（最多 5 个 URL）</button>
 
       </div>
+
+      <div class="scan-hint">快速演示仅适用于自有目标或授权场景，正式交付建议完成归属验证与复测留档</div>
 
     </div>
 
@@ -417,7 +415,7 @@ export const APP_TEMPLATE = `</head>
 
       <strong style="font-size:14px;color:var(--text-primary)">风险趋势</strong>
 
-      <div style="display:flex;gap:6px">
+      <div id="trend-range-btns" style="display:none;gap:6px">
 
         <button onclick="loadTrendChart(7)" class="trend-range" data-days="7" style="padding:4px 10px;min-height:0;font-size:12px;border:1px solid #555555;background:#45494a;border-radius:2px;cursor:pointer;color:#808080;font-family:'JetBrains Mono','Consolas','Monaco','Courier New',monospace">7天</button>
 
@@ -2051,7 +2049,7 @@ export const APP_TEMPLATE = `</head>
     虚拟层——不会读写你的磁盘，也不会发起任何对外连接。
   </div>
   <div class="lab-overview">
-    <span class="lab-overview-label">已通关 <b id="lab-done">--</b></span>
+    <span class="lab-overview-label">已通关 <b id="lab-done">0</b></span>
     <div class="lab-prog"><div class="lab-prog-fill" id="lab-prog-fill"></div></div>
     <span class="lab-overview-stat">已覆盖 <b id="lab-cats">0</b> 类漏洞</span>
   </div>
@@ -2074,7 +2072,7 @@ export const APP_TEMPLATE = `</head>
       <div class="lab-live" id="lab-live">
         <div class="lab-live-row">
           <span class="lab-live-label">真实地址</span>
-          <code class="lab-live-url" id="lab-live-url">—</code>
+          <code class="lab-live-url" id="lab-live-url">选关后显示</code>
           <button class="lab-btn tiny" id="lab-live-copy" title="复制到剪贴板">复制</button>
           <button class="lab-btn tiny" id="lab-live-open" title="在浏览器里打开">打开</button>
         </div>

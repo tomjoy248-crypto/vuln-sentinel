@@ -2973,6 +2973,12 @@ color: #bbbbbb;
 
 /* 风险趋势容器。有数据时给够高度画图；没数据时收成一行提示，
    不留一块 120px 的空白（未登录、新账号进首页时会看到两块空壳叠在一起）。 */
+.scan-subactions { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 10px; }
+.scan-link { background: none; border: none; padding: 2px 0; font-size: 12px; color: var(--primary); cursor: pointer; font-family: inherit; }
+.scan-link:hover { text-decoration: underline; }
+.scan-link.muted { color: var(--text-secondary); }
+.scan-sep { color: var(--border); font-size: 12px; }
+.scan-hint { margin-top: 6px; text-align: center; font-size: 11px; line-height: 1.6; color: #707070; }
 .trend-box { min-height: 120px; display: flex; align-items: center; justify-content: center; color: var(--text-secondary); font-size: 12px; text-align: center; }
 .trend-box.is-empty { min-height: 0; padding: 12px 0; }
 .trend-box svg { max-width: 100%; height: auto; }

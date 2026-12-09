@@ -513,6 +513,12 @@ function updateScanCreditsHint() {
 }
 
 // ----- loadDashboard -----
+function setTrendRangeVisible(visible) {
+  // 没有数据时 7 天/30 天切换没有任何意义，留着只会让人以为图加载失败。
+  let btns = document.getElementById('trend-range-btns');
+  if (btns) btns.style.display = visible ? 'flex' : 'none';
+}
+
 function loadDashboard() {
   let overview = document.getElementById('home-stats-overview');
   if (!isLoggedIn()) {
@@ -4543,6 +4549,7 @@ window.loadTrendChart = function(days) {
 
   apiGet('/api/trend?limit=' + days).then(function(data) {
     if (!data || !data.success) {
+      setTrendRangeVisible(false);
       container.classList.add('is-empty');
       container.innerHTML = '<span>暂无趋势数据</span>';
       return;
@@ -4550,6 +4557,7 @@ window.loadTrendChart = function(days) {
     let series = data.data && data.data.series ? data.data.series : {};
     let urls = Object.keys(series);
     if (urls.length === 0) {
+      setTrendRangeVisible(false);
       container.classList.add('is-empty');
       container.innerHTML = '<span>扫描几个目标后，即可查看分数变化趋势。</span>';
       return;
@@ -4573,6 +4581,7 @@ window.loadTrendChart = function(days) {
     });
 
     if (totalPoints === 0) {
+      setTrendRangeVisible(false);
       container.classList.add('is-empty');
       container.innerHTML = '<span>扫描几个目标后，即可查看分数变化趋势。</span>';
       return;
@@ -4584,8 +4593,10 @@ window.loadTrendChart = function(days) {
     });
 
     container.classList.remove('is-empty');
+    setTrendRangeVisible(true);
     container.innerHTML = buildTrendSvg(points, labels, days);
   }).catch(function(e) {
+    setTrendRangeVisible(false);
     container.classList.add('is-empty');
     container.innerHTML = '<span>加载趋势失败，请稍后重试</span>';
   });
