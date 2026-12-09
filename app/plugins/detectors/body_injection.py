@@ -15,6 +15,7 @@ payload，用「基线里没有、注入后出现」的数据库报错做判据�
 from __future__ import annotations
 
 import json
+import secrets
 from urllib.parse import parse_qsl, urlencode
 
 import httpx
@@ -40,6 +41,40 @@ _CMDI_TAILS = (";id", "&&id", "|id")
 # 只认这几条强特征。``CMD_EXEC_SIGNATURES`` 里的 "root:" 太泛（页面正文经常有），
 # 放进来自找误报。
 _CMDI_MARKS = ("uid=", "gid=", "www-data", "vuln_sentinel_cmdi")
+
+# 关系型登录框的经典万能口令。NoSQL 的 `{"$ne": null}` 由 NoSQLInjectionDetector 负责。
+_SQL_BYPASS_STRINGS = ("' or '1'='1", "' or 1=1-- ", "admin'-- ")
+
+# 基线里出现这些词，说明这次请求确实是在「校验凭据 / 拦匿名」
+_AUTH_FAILURE_HINTS = (
+    "用户名或密码错误",
+    "密码错误",
+    "账号或密码",
+    "incorrect password",
+    "invalid credentials",
+    "invalid username",
+    "authentication failed",
+    "login failed",
+    "请先登录",
+    "未登录",
+    "unauthorized",
+    "access denied",
+)
+
+# 注入后出现这些，说明服务端真的放行了（不看状态码也能判）
+_AUTH_SUCCESS_HINTS = (
+    '"token"',
+    '"access_token"',
+    '"role"',
+    '"admin"',
+    '"matched"',
+    '"success":true',
+    '"success": true',
+    '"status":"ok"',
+    '"status": "ok"',
+    '"authenticated"',
+    '"session"',
+)
 
 
 def _sql_error_patterns() -> tuple[str, ...]:
@@ -225,9 +260,117 @@ class BodyInjectionDetector(BaseVulnDetector):
                             fix=FixSuggestion(generic="避免 shell 拼接，用参数数组 + 白名单。"),
                         )
                     )
+                # 登录框类接口：把凭据换成万能口令，看是否被放行。
+                # NoSQL 的 `{"$ne": null}` 走 NoSQLInjectionDetector，这里只管
+                # 关系型后端的字符串绕过，避免同一件事被两个检测器各报一次。
+                bypass = await self._probe_auth_bypass(
+                    client, method, context.url, params, kind, baseline
+                )
+                if bypass is not None:
+                    payload, snippet = bypass
+                    findings.append(
+                        Finding(
+                            title="登录认证可被绕过（万能口令）",
+                            type="logic_bypass",
+                            severity="critical",
+                            description=(
+                                "登录接口直接把请求体里的凭据拼进查询：原始错误口令返回"
+                                "「凭据错误」，改成万能口令后服务端返回了成功结果"
+                                "（含账号、角色或令牌），认证被绕过。"
+                            ),
+                            url=context.url,
+                            location=VulnLocation(
+                                url=context.url,
+                                parameter=next(iter(params), ""),
+                                parameter_type="body",
+                                snippet=snippet,
+                            ),
+                            evidence=Evidence(
+                                extra={
+                                    "payload": payload,
+                                    "encoding": kind,
+                                    "method": method,
+                                    "baseline_status": baseline.status_code,
+                                    "bypass_status": 200,
+                                },
+                                payload=payload,
+                                response_raw=snippet[:2000],
+                            ),
+                            fix_suggestion=(
+                                "对请求体参数做类型校验（用户名/口令必须是字符串），拒绝对象/数组；"
+                                "查询改用固定运算符的参数化写法，不要把请求体直接当查询条件。"
+                            ),
+                            confidence="high",
+                            owasp_category="A03 注入攻击",
+                            cwe_id="CWE-943",
+                            fix=FixSuggestion(generic="校验参数类型，禁止把用户输入当查询操作符。"),
+                        )
+                    )
         except Exception:
             return findings
         return findings
+
+    async def _probe_auth_bypass(
+        self,
+        client: httpx.AsyncClient,
+        method: str,
+        url: str,
+        params: dict[str, str],
+        kind: str,
+        baseline: httpx.Response,
+    ) -> tuple[str, str] | None:
+        """把凭据换成万能口令，看服务端是否放行。
+
+        只在前置基线确实「被拦住」（401/403，或正文明确说凭据错误）时才试，
+        并且要求注入后的响应里出现真正放行的痕迹（令牌/角色/成功标志）。
+        两条都满足才算绕过——只靠「状态码变了」判，会把一般的 401→200 跳转
+        当成漏洞。
+        """
+        base_text = (baseline.text or "").lower()
+        blocked = baseline.status_code in (401, 403) or any(
+            hint in base_text for hint in _AUTH_FAILURE_HINTS
+        )
+
+        # 起始请求可能本来就是「一次成功登录」（靶场/用户随手粘的入口请求都是这样），
+        # 那就自己造一个错误凭据基线：换掉所有值，看服务端会不会拒绝。
+        # 拒绝不了（照样 200 且没有任何失败字样）说明这个接口根本不在校验凭据，
+        # 后面注入成功也说明不了什么，直接跳过。
+        if not blocked:
+            junk = {key: f"vs_no_such_user_{secrets.token_hex(4)}" for key in params}
+            try:
+                negative = await _send(client, method, url, junk, kind)
+            except Exception:
+                return None
+            negative_text = (negative.text or "").lower()
+            blocked = negative.status_code in (401, 403) or any(
+                hint in negative_text for hint in _AUTH_FAILURE_HINTS
+            )
+            if not blocked:
+                return None
+
+        candidates: list[tuple[str, dict]] = []
+
+        for param in list(params)[:3]:
+            for payload in _SQL_BYPASS_STRINGS:
+                mutated = dict(params)
+                mutated[param] = payload
+                candidates.append((payload, mutated))
+
+        for label, mutated in candidates[:12]:
+            try:
+                resp = await _send(client, method, url, mutated, kind)
+            except Exception:
+                continue
+            if not 200 <= resp.status_code < 300:
+                continue
+            text = resp.text or ""
+            lowered = text.lower()
+            if any(hint in lowered for hint in _AUTH_FAILURE_HINTS):
+                continue
+            if not any(hint in lowered for hint in _AUTH_SUCCESS_HINTS):
+                continue
+            return label, text[:400]
+        return None
 
     async def _probe_param(
         self,

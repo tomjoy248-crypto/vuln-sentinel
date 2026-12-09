@@ -1,5 +1,80 @@
 # 更新日志
 
+## [12.6.2] - 2026-12-09
+
+### 修复 - 「匿名可访问」的探测自己带着登录态，18 关关关误报一条 critical
+
+拿靶场当基准跑整站扫描，18 关**每一关**都稳定多出一条「管理接口匿名可访问」（critical）。
+看着像靶场的坑，实际是检测器的判据被自己破坏了：
+
+判据是「不登录能不能进」，可探测用的 httpx 客户端挂了扫描者的 `Authorization`。
+于是打到 `/api/me`、`/api/admin/...` 这类真接口时，服务端返回的是**扫描者自己的资料**
+（status 200 + `username` / `role` 字段），检测器据此判定「匿名就能读到管理数据」。
+
+- 新增 `probe_guard.anon_client()` / `ANON_HEADERS`：凡是「匿名能不能进」的探测都走它
+- 换用它的一批检测器：`protected_route_exposure`、`sensitive_endpoint`、
+  `backup_exposure`、`well_known_exposure`、`cloud_storage_exposure`、
+  `oidc_discovery_config`、`sensitive_config_exposure`
+- 实测：18 关的 `admin_api_exposure` 全部消失，其余检出不变
+
+顺带发现同一类问题更广的一面：`modern_web.py` 里的检测器（NoSQL、GraphQL、
+Host 头、原型链……）用的是全局共享客户端，那上面的 headers 是所有扫描共用的，
+放不进某个用户的 token——**带登录的目标一律被 401 挡在门外，检测器跑了但什么都没测到**。
+新增 `_client.with_headers(context)`，把这些请求的认证头按次拼上。
+
+### 修复 - 路径遍历漏报：读得到 `/etc/passwd`，扫描器却报 0 条
+
+靶场里 `GET /lab/path-traversal/download?file=../../../etc/passwd` 直接回
+`root:x:0:0:root:/root:/bin/bash`，扫描器一条不报。原因同上：`detect_directory_traversal`
+根本没接 `headers`，请求全被 401 挡掉，payload 都没发出去。
+
+- `detect_directory_traversal` / `detect_path_traversal_src` / `PathTraversalDetector`
+  三处补上认证头透传
+
+### 修复 - NoSQL 注入漏报：入口请求是「一次成功登录」就永远测不到
+
+`NoSQLInjectionDetector` 的 JSON 分支有两个硬伤：
+
+- 请求写死 `client.post()`，起始请求是 PATCH/PUT（改资料的接口几乎都不是 POST）时方法被改掉，
+  服务端直接 405
+- 基线必须「失败」才继续。可关卡给的起始请求是**正确口令**（alice/alice2025），
+  基线是 200 成功 → 直接 return，注入一次都没试
+
+改成：按 `context.method` 发；起始请求若本来就是成功的，**自己造一个错误凭据基线**
+（所有字段换成随机不存在用户），要求服务端对它说「不」，之后的放行才算数。
+
+### 新增 - 登录框万能口令绕过
+
+请求体里的凭据换成 `' or '1'='1` 这类万能口令，若服务端从「凭据错误」翻成放行
+（返回 token/role/success 且不再出现失败字样）就报 `logic_bypass`。
+判据要求「先证明这个接口在校验凭据」（错误凭据基线必须被拒），否则不试也不报。
+NoSQL 的 `{"$ne": null}` 仍归 `nosql_injection` 管，两边不重复报同一件事。
+
+### 靶场基准：18 关检出 10 → 12
+
+| 关卡 | 12.6.1 | 12.6.2 |
+| --- | --- | --- |
+| path-traversal | 无 | **检出 traversal** |
+| nosql-inject | 无 | **检出 nosql_injection** |
+| jwt-none | 只有 logic_bypass | 加检出 **jwt_security** |
+| 其余 15 关 | 不变 | 不变，但每关少一条 `admin_api_exposure` 误报 |
+
+仍未检出 6 关，缺口原因各不相同（下一轮）：
+
+- `idor-order`：对象级越权要「换一个身份去读同一个 id」，入口头的身份不能直接复用
+- `mass-assignment`：要「追加特权字段再回读是否生效」的专门检测器
+- `logic-price`：要「改金额后看服务端是否照单接受」的业务逻辑判据（金额语义无法通用猜测）
+- `xxe-import`：需要 `<user>` 结构，通用实体 payload 被 schema 校验挡回
+- `ssrf-internal`：内网目标不回连就没有证据，得走 OAST 通道
+- `reset-token`：要识别响应里的令牌回显（`debug_token` 这类）
+
+### 测试
+
+- 新增 `tests/test_v1262_anon_and_bypass.py`（7 例）：匿名客户端不携带 Authorization/Cookie、
+  匿名暴露探测不带登录态、万能口令绕过、错误凭据基线不被拒时不报、注入后仍 401 不报、
+  路径遍历透传认证头
+- 后端 `1635 passed, 4 skipped`
+
 ## [12.6.1] - 2026-12-08
 
 ### 界面 - 首页首屏直接就是「输入目标并开始扫描」

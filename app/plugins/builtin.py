@@ -14,6 +14,7 @@ import httpx
 
 from app.plugins import BaseVulnDetector, Evidence, Finding, ScanContext, VulnLocation
 from app.plugins.probe_guard import (
+    anon_client,
     is_generic_fallback,
     looks_like_html_document,
     looks_like_protected_response,
@@ -791,9 +792,8 @@ class LoginSurfaceDetector(BaseVulnDetector):
         findings: list[Finding] = []
 
         try:
-            async with httpx.AsyncClient(
+            async with anon_client(
                 follow_redirects=True,
-                headers=context.headers or None,
             ) as client:
                 for rel_path in self._login_path_hints:
                     login_url = urljoin(origin, rel_path)
@@ -1042,22 +1042,22 @@ class ProtectedRouteExposureDetector(BaseVulnDetector):
         origin = f"{urlparse(context.url).scheme}://{urlparse(context.url).netloc}"
         findings: list[Finding] = []
 
+        # 判据是「匿名能不能进」，所以这一路必须把登录态摘掉。
+        # 之前客户端挂了扫描者的 Authorization，打 /api/me 拿到的是「自己」的资料，
+        # 于是每个带登录态的扫描都会稳定误报一条 critical 的「管理接口匿名可访问」。
+        anon_headers = {
+            "User-Agent": "Mozilla/5.0",
+            "Accept": "application/json, text/html;q=0.9, */*;q=0.8",
+        }
         try:
             async with httpx.AsyncClient(
                 follow_redirects=False,
-                headers=context.headers or None,
+                headers=anon_headers,
             ) as client:
                 for rel_path in self._protected_path_hints:
                     target_url = urljoin(origin, rel_path)
                     try:
-                        resp = await client.get(
-                            target_url,
-                            timeout=8.0,
-                            headers={
-                                "User-Agent": "Mozilla/5.0",
-                                "Accept": "application/json, text/html;q=0.9, */*;q=0.8",
-                            },
-                        )
+                        resp = await client.get(target_url, timeout=8.0)
                     except Exception:
                         continue
 
@@ -1944,9 +1944,8 @@ class CloudStorageExposureDetector(BaseVulnDetector):
 
         findings: list[Finding] = []
         try:
-            async with httpx.AsyncClient(
+            async with anon_client(
                 follow_redirects=True,
-                headers=context.headers or None,
             ) as client:
                 for provider, probe_url, label in targets:
                     try:
@@ -2182,9 +2181,8 @@ class OIDCDiscoveryConfigDetector(BaseVulnDetector):
         findings: list[Finding] = []
         seen_fingerprints: set[tuple[str, str, str]] = set()
         try:
-            async with httpx.AsyncClient(
+            async with anon_client(
                 follow_redirects=True,
-                headers=context.headers or None,
             ) as client:
                 for discovery_url in urls:
                     try:
@@ -2491,9 +2489,8 @@ class SensitiveEndpointDetector(BaseVulnDetector):
 
         findings: list[Finding] = []
         try:
-            async with httpx.AsyncClient(
+            async with anon_client(
                 follow_redirects=True,
-                headers=context.headers or None,
             ) as client:
                 for rel_path, title, severity, markers, min_markers, cwe in candidates:
                     endpoint_url = urljoin(origin, rel_path)
@@ -2621,9 +2618,8 @@ class BackupExposureDetector(BaseVulnDetector):
 
         findings: list[Finding] = []
         try:
-            async with httpx.AsyncClient(
+            async with anon_client(
                 follow_redirects=True,
-                headers=context.headers or None,
             ) as client:
                 for rel_path, title, severity, markers, cwe in candidates:
                     target_url = urljoin(origin, rel_path)
@@ -2704,9 +2700,8 @@ class DiscoverySurfaceDetector(BaseVulnDetector):
 
         findings: list[Finding] = []
         try:
-            async with httpx.AsyncClient(
+            async with anon_client(
                 follow_redirects=True,
-                headers=context.headers or None,
             ) as client:
                 for rel_path, title, base_severity, source_name in targets:
                     target_url = urljoin(origin, rel_path)
@@ -2795,9 +2790,8 @@ class WellKnownExposureDetector(BaseVulnDetector):
 
         findings: list[Finding] = []
         try:
-            async with httpx.AsyncClient(
+            async with anon_client(
                 follow_redirects=True,
-                headers=context.headers or None,
             ) as client:
                 for rel_path in targets:
                     target_url = urljoin(origin, rel_path)

@@ -18,39 +18,43 @@ import httpx
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-# 关卡 -> 入口路径（和 sites.py 里的起始请求一致）
-ENTRIES = {
-    "sqli-login": "/login",
-    "sqli-union": "/product?id=1",
-    "idor-order": "/api/orders/1001",
-    "path-traversal": "/download?file=report.pdf",
-    "cmd-injection": "/tools/ping",
-    "xss-reflect": "/search?q=hello",
-    "ssti-template": "/greet?name=world",
-    "weak-password": "/admin/login",
-    "source-leak": "/",
-    "jwt-none": "/admin",
-    "ssrf-internal": "/fetch?url=http://example.com/logo.png",
-    "logic-price": "/checkout",
-    "upload-bypass": "/upload",
-    "xxe-import": "/import",
-    "php-object-inject": "/preferences",
-    "nosql-inject": "/api/v2/login",
-    "mass-assignment": "/api/users/me",
-    "reset-token": "/forgot-password?user=alice",
-}
+def _entries() -> dict[str, dict]:
+    """关卡 -> 起始请求。
+
+    直接用关卡自带的 ``starter``（method / path / headers / body），不再手抄一份路径：
+    手抄的版本只有 GET，JSON 登录、PATCH 改资料这类「请求体里才有参数」的关卡
+    等于没测——测出来的漏报是脚本的问题，不是引擎的问题。
+    """
+    from app.ctf.challenges import CHALLENGES
+
+    out: dict[str, dict] = {}
+    for challenge in CHALLENGES:
+        starter = challenge.starter or {}
+        out[challenge.id] = {
+            "path": str(starter.get("path") or "/"),
+            "method": str(starter.get("method") or "GET").upper(),
+            "headers": dict(starter.get("headers") or {}),
+            "body": str(starter.get("body") or ""),
+        }
+    return out
 
 
-async def scan_one(base: str, token: str, cid: str, path: str, deep: bool = False) -> dict:
+ENTRIES = _entries()
+
+
+async def scan_one(base: str, token: str, cid: str, entry: dict, deep: bool = False) -> dict:
     """扫一关，返回检出摘要。"""
     from app.services.scan_service import run_plugin_scan
 
-    url = f"{base}/lab/{cid}{path}"
+    url = f"{base}/lab/{cid}{entry['path']}"
     headers = {"Authorization": f"Bearer {token}"}
+    headers.update(entry.get("headers") or {})
     try:
         payload = await run_plugin_scan(
             url=url,
             headers=headers,
+            body=entry.get("body") or "",
+            method=entry.get("method") or "GET",
             is_https=False,
             ssl_info={},
             deep=deep,
@@ -84,8 +88,8 @@ async def main() -> None:
 
     items = [(k, v) for k, v in ENTRIES.items() if not args.only or k == args.only]
     rows = []
-    for cid, path in items:
-        row = await scan_one(args.base, token, cid, path, deep=args.deep)
+    for cid, entry in items:
+        row = await scan_one(args.base, token, cid, entry, deep=args.deep)
         rows.append(row)
         flag = "ERR" if row.get("error") else f"{row['count']} 条"
         print(f"{cid:<20} {flag:<8} {','.join(row.get('types') or [])}")

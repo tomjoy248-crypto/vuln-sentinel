@@ -608,11 +608,16 @@ async def detect_command_injection_src(
 ) -> list[dict[str, Any]]:
     from main import detect_command_injection
     return await detect_command_injection(url, _query_params(url), headers or None)
-async def detect_path_traversal_src(url: str, *_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+async def detect_path_traversal_src(
+    url: str,
+    headers: dict[str, str] | None = None,
+    *_args: Any,
+    **_kwargs: Any,
+) -> list[dict[str, Any]]:
     """路径遍历。同样不能再留空桩，否则 traversal 检测器永远不报。"""
     from main import detect_directory_traversal
 
-    return await detect_directory_traversal(url, _query_params(url))
+    return await detect_directory_traversal(url, _query_params(url), headers or None)
 
 
 detect_rce_src = _empty

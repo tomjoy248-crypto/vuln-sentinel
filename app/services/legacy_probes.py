@@ -1343,8 +1343,14 @@ async def detect_command_injection(
 
 
 
-async def detect_directory_traversal(url: str, params: list[str]) -> list[dict]:
-    """目录遍历检测：发送路径遍历 payload，检查是否读取到系统文件。"""
+async def detect_directory_traversal(
+    url: str, params: list[str], headers: dict | None = None
+) -> list[dict]:
+    """目录遍历检测：发送路径遍历 payload，检查是否读取到系统文件。
+
+    ``headers`` 必须透传：靶场/后台类目标一律先要登录，不带认证头只会拿到 401，
+    等于靶场里明明能读 ``/etc/passwd``、扫描器却永远报 0 条。
+    """
     if not params:
         return []
     findings: list[dict] = []
@@ -1354,7 +1360,9 @@ async def detect_directory_traversal(url: str, params: list[str]) -> list[dict]:
         for payload in TRAVERSAL_PAYLOADS[:2]:
             test_url = _build_test_url(url, param, payload)
             try:
-                resp = await client.get(test_url, timeout=10.0, follow_redirects=True)
+                resp = await client.get(
+                    test_url, timeout=10.0, follow_redirects=True, headers=headers or None
+                )
                 body = _safe_read_body(resp)
 
                 # 检查 Linux /etc/passwd 特征

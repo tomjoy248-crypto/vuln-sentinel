@@ -12,7 +12,7 @@ import httpx
 
 from app.plugins import BaseVulnDetector, Evidence, Finding, FixSuggestion, ScanContext, VulnLocation
 from app.plugins._compat import old_finding_to_finding
-from app.plugins.probe_guard import is_generic_fallback, looks_like_html_document
+from app.plugins.probe_guard import anon_client, is_generic_fallback, looks_like_html_document
 
 
 async def _get_text(client: httpx.AsyncClient, url: str) -> tuple[int, str, dict[str, str]]:
@@ -182,7 +182,7 @@ class SensitiveConfigExposureDetector(BaseVulnDetector):
         ]
         findings: list[Finding] = []
         try:
-            async with httpx.AsyncClient(follow_redirects=True, headers=context.headers or None) as client:
+            async with anon_client(follow_redirects=True) as client:
                 for rel_path, title, severity, markers in probes:
                     try:
                         status, body, headers = await _get_text(client, urljoin(origin, rel_path))

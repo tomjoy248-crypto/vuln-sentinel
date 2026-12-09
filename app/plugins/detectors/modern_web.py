@@ -30,7 +30,7 @@ from app.plugins import (
     ScanContext,
     VulnLocation,
 )
-from app.plugins.detectors._client import TTLCache, acquire_client
+from app.plugins.detectors._client import TTLCache, acquire_client, with_headers
 
 logger = logging.getLogger("vuln_sentinel.plugins.modern_web")
 
@@ -537,7 +537,7 @@ class NoSQLInjectionDetector(BaseVulnDetector):
         if not params:
             return []
         try:
-            baseline = await client.get(context.url, timeout=8.0)
+            baseline = await client.get(context.url, timeout=8.0, headers=with_headers(context))
         except Exception:
             return []
         if not looks_failed(baseline.status_code, baseline.text):
@@ -550,7 +550,7 @@ class NoSQLInjectionDetector(BaseVulnDetector):
                 mutated[param] = payload_value
                 test_url = urlunparse(parsed._replace(query=urlencode(mutated, safe='')))
                 try:
-                    resp = await client.get(test_url, timeout=8.0)
+                    resp = await client.get(test_url, timeout=8.0, headers=with_headers(context))
                 except Exception:
                     continue
                 if not looks_bypassed(resp.status_code, resp.text, baseline.status_code):
@@ -584,22 +584,43 @@ class NoSQLInjectionDetector(BaseVulnDetector):
             return []
         if not isinstance(body, dict) or not body:
             return []
+        # 起始请求可能是 PATCH / PUT（改资料的接口几乎都不是 POST）。硬写 post 会把
+        # 方法改掉，服务端直接 405，「参数被当查询条件」这件事就测不到了。
+        method = (context.method or "POST").upper()
+        if method in ("GET", "HEAD"):
+            method = "POST"
         try:
-            baseline = await client.post(context.url, json=body, timeout=8.0)
+            baseline = await client.request(
+                method, context.url, json=body, timeout=8.0, headers=with_headers(context)
+            )
         except Exception:
             return []
-        if not looks_failed(baseline.status_code, baseline.text):
-            return []
+        baseline_status = baseline.status_code
+        if not looks_failed(baseline_status, baseline.text):
+            # 起始请求本来就能成功（比如入口给的是正确口令），那它当不了基线。
+            # 自己造一个错误凭据基线：接口必须对它说「不」，后续的放行才有意义。
+            junk = {key: f"vs_no_such_{secrets.token_hex(4)}" for key in body}
+            try:
+                negative = await client.request(
+                    method, context.url, json=junk, timeout=8.0, headers=with_headers(context)
+                )
+            except Exception:
+                return []
+            if not looks_failed(negative.status_code, negative.text):
+                return []
+            baseline_status = negative.status_code
 
         for key in list(body)[:3]:
             for payload_text, payload_value in _NOSQL_PAYLOADS[:2]:
                 mutated = dict(body)
                 mutated[key] = json.loads(payload_value)
                 try:
-                    resp = await client.post(context.url, json=mutated, timeout=8.0)
+                    resp = await client.request(
+                        method, context.url, json=mutated, timeout=8.0, headers=with_headers(context)
+                    )
                 except Exception:
                     continue
-                if not looks_bypassed(resp.status_code, resp.text, baseline.status_code):
+                if not looks_bypassed(resp.status_code, resp.text, baseline_status):
                     continue
                 return [
                     _nosql_finding(
@@ -607,7 +628,7 @@ class NoSQLInjectionDetector(BaseVulnDetector):
                         test_url=context.url,
                         param=key,
                         payload=json.dumps({key: mutated[key]}),
-                        baseline_status=baseline.status_code,
+                        baseline_status=baseline_status,
                         status=resp.status_code,
                         param_type="body",
                         response_raw=resp.text[:2000],

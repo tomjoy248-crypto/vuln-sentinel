@@ -80,6 +80,28 @@ async def is_generic_fallback(client: Any, origin: str, status: int, text: str) 
     return is_catch_all(fp, status, text)
 
 
+#: 匿名探测用的请求头：有 UA 免得被 403，但绝不带扫描者的登录态
+ANON_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (compatible; VulnSentinel)",
+    "Accept": "application/json, text/html;q=0.9, */*;q=0.8",
+}
+
+
+def anon_client(**kwargs: Any) -> Any:
+    """返回一个匿名 httpx 客户端。
+
+    「暴露」「匿名可访问」这类判据的前提就是没登录。之前这些检测器沿用了
+    扫描者的 ``context.headers``，于是打 ``/api/me`` 拿到的是扫描者自己的资料，
+    判成「管理接口匿名可访问」——每个带登录态的扫描都会稳定误报。
+    凡是判据为「匿名能不能进」的地方，都必须走这个客户端。
+    """
+    import httpx
+
+    kwargs.pop("headers", None)
+    kwargs["headers"] = dict(ANON_HEADERS)
+    return httpx.AsyncClient(**kwargs)
+
+
 #: 明确表示「未认证 / 无权访问」的状态码
 PROTECTED_STATUS = frozenset({401, 403, 407})
 

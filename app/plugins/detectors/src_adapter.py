@@ -496,7 +496,7 @@ class PathTraversalDetector(BaseVulnDetector):
     async def detect(self, context: ScanContext) -> list[Finding]:
         from src_scanner import detect_path_traversal_src
 
-        raw = await detect_path_traversal_src(context.url)
+        raw = await detect_path_traversal_src(context.url, context.headers)
         return [old_finding_to_finding(r) for r in raw]
 
 

@@ -47,6 +47,26 @@ class TTLCache:
         self._data.clear()
 
 
+def with_headers(context: ScanContext, extra: dict[str, str] | None = None) -> dict[str, str]:
+    """把扫描者的登录态拼进这次请求要用的请求头。
+
+    共享客户端（``main.get_httpx_client()``）上的 headers 是所有扫描共用的，
+    不能往里塞某个用户的 token；而靶场、后台这类目标一律先要登录，不带认证头
+    只会拿到 401——检测器看起来「跑了」，实际一条都没测到。
+
+    顺带把 ``host`` / ``content-length`` 摘掉：这两个由 httpx 按实际请求重算，
+    带着旧值反而会把请求发坏。
+    """
+    headers = {
+        k: v
+        for k, v in dict(context.headers or {}).items()
+        if k.lower() not in {"host", "content-length"}
+    }
+    if extra:
+        headers.update(extra)
+    return headers
+
+
 def acquire_client(context: ScanContext) -> tuple[httpx.AsyncClient, bool]:
     """返回 (client, owned)。owned=True 表示调用方需要自行 aclose()。"""
     try:
