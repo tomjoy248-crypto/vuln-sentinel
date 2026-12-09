@@ -492,13 +492,23 @@ function updateScanCreditsHint() {
     return;
   }
   hint.style.display = 'block';
-  authFetch('/api/me/credits').then(function(r) { return r.json(); }).then(function(data) {
+  authFetch('/api/me/credits').then(function(r) {
+    if (!r.ok) throw new Error('credits ' + r.status);
+    return r.json();
+  }).then(function(data) {
     let credits = data && data.data && typeof data.data.credits === 'number'
       ? data.data.credits
       : (data && typeof data.credits === 'number' ? data.credits : null);
-    value.textContent = credits === null ? '--' : String(credits);
+    if (credits === null) {
+      // 拿不到真实数字就别占着位置显示 "当前额度：--"，
+      // 那行字对用户没有任何信息量，还会被当成界面坏掉。
+      hint.style.display = 'none';
+      return;
+    }
+    value.textContent = String(credits);
   }).catch(function() {
-    value.textContent = '--';
+    // 401（登录态过期）或接口失败时同样整块收起，让用户去登录，而不是看一个占位符。
+    hint.style.display = 'none';
   });
 }
 
