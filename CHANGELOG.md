@@ -41,6 +41,11 @@
 - CDP 全页走查脚本 `scripts/dev_page_walk.py` 覆盖 10 个页面：429 归零、控制台无 error
 - 接口令牌框显示真实 JWT、归属验证令牌位生成 `vs-xxxx-xxxx`
 - 后端 `1652 passed / 4 skipped`（12.6.5 为 1646），前端 `116 passed`（新增 4 例契约测试）
+- CI 48334707527 与发布 48334726208 全绿；安装包 50,506,047 B，SHA256
+  `7A7828A217C057BE1FEDCA63DC8DB7709AEE973ADFBE15A795A509A0765C52C6`；
+  本机静默安装后 `vuln-sentinel-desktop.exe` 资源版本 12.6.6，sidecar `/api/version` 回 12.6.6，
+  桌面端真机走查 10 个页面无 429、无控制台报错，接口令牌框显示真实 JWT（196 字符）、
+  归属验证令牌位生成 `vs-xxxx-xxxx`、令牌框底色 `rgb(69,73,74)` 已生效
 
 ## [12.6.5] - 2026-12-09
 
