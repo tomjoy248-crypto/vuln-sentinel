@@ -3397,6 +3397,9 @@ def register_builtin_detectors() -> None:
         JWTSecurityDetector,
         LogicBypassDetector,
         BodyInjectionDetector,
+        MassAssignmentDetector,
+        PriceTamperingDetector,
+        ResetTokenLeakDetector,
         NoSQLInjectionDetector,
         OpenRedirectDetector,
         OutdatedComponentDetector,
@@ -3473,6 +3476,11 @@ def register_builtin_detectors() -> None:
     DetectorRegistry.register(WebSocketSecurityDetector())
     DetectorRegistry.register(RequestSmugglingDetector())
     DetectorRegistry.register(PrototypePollutionDetector())
+    # v1262 新增：业务逻辑面（批量赋值 / 价格篡改 / 重置令牌）。
+    # 这三类没有可注入的语法，只能靠「基线 vs 篡改后响应」比对，跟注入检测不共用判据。
+    DetectorRegistry.register(MassAssignmentDetector())
+    DetectorRegistry.register(PriceTamperingDetector())
+    DetectorRegistry.register(ResetTokenLeakDetector())
     _load_custom_rules()
 
 

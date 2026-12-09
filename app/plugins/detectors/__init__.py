@@ -4,6 +4,11 @@ from __future__ import annotations
 
 from app.plugins.detectors.auth_token import JWTSecurityDetector
 from app.plugins.detectors.body_injection import BodyInjectionDetector
+from app.plugins.detectors.logic_flaws import (
+    MassAssignmentDetector,
+    PriceTamperingDetector,
+    ResetTokenLeakDetector,
+)
 from app.plugins.detectors.business import (
     APIAuthMissingDetector,
     AuthWeaknessDetector,
@@ -72,4 +77,7 @@ __all__ = [
     "WebSocketSecurityDetector",
     "RequestSmugglingDetector",
     "PrototypePollutionDetector",
+    "MassAssignmentDetector",
+    "PriceTamperingDetector",
+    "ResetTokenLeakDetector",
 ]

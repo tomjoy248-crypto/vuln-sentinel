@@ -207,7 +207,10 @@ async def test_run_payload_tests_collects_new_types(monkeypatch):
         if decoded.endswith('/admin') or '/api/user' in decoded:
             return httpx.Response(200, text='Admin dashboard | logout | user center')
         if decoded.endswith('.xml') or 'application/xml' in str(request.headers.get('content-type', '')).lower():
-            return httpx.Response(200, text='xml parser error: DOCTYPE not allowed')
+            body = request.content.decode('utf-8', 'replace')
+            if '<!ENTITY' in body:
+                return httpx.Response(200, text='root:x:0:0:root:/root:/bin/bash')
+            return httpx.Response(200, text='<data>probe</data>')
         if 'id=1' in decoded:
             return httpx.Response(200, text='Account profile: Alice | status: active | permissions: read-write | notes: standard user account')
         if 'id=2' in decoded:
@@ -317,9 +320,18 @@ async def test_detect_deserialization_with_cookie_signature(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_detect_xxe_with_xml_probe(monkeypatch):
+    """带外部实体的 XML 让服务端读出了本地文件。
+
+    旧桩返回「DOCTYPE not allowed」，那是**防护生效**的样子，不该算漏洞——
+    按那个桩，任何明确拒绝 DTD 的站点都会被报成 XXE。现在的判据要求响应里
+    确实带回文件内容。
+    """
     def handler(request):
         if request.method == 'POST':
-            return httpx.Response(200, text='xml parser error: DOCTYPE not allowed')
+            body = request.content.decode('utf-8', 'replace')
+            if '<!ENTITY' in body and 'passwd' in body:
+                return httpx.Response(200, text='<pre>root:x:0:0:root:/root:/bin/bash</pre>')
+            return httpx.Response(200, text='<pre>1001</pre>')
         return httpx.Response(200, text='ok')
 
     client = install_mock_client(monkeypatch, handler)

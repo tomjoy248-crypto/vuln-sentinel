@@ -580,9 +580,11 @@ async def detect_outdated_components_src(
                 break
 
     return findings
-async def detect_ssrf_src(url: str, *_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+async def detect_ssrf_src(
+    url: str, headers: dict | None = None, *_args: Any, **_kwargs: Any
+) -> list[dict[str, Any]]:
     from main import detect_ssrf_enhanced
-    return await detect_ssrf_enhanced(url, _query_params(url))
+    return await detect_ssrf_enhanced(url, _query_params(url), headers or None)
 
 
 async def detect_idor_src(url: str, *_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
@@ -597,7 +599,7 @@ async def detect_open_redirect_src(url: str, *_args: Any, **_kwargs: Any) -> lis
 
 async def detect_xxe_src(url: str, headers: dict | None = None, body: str = "", **_kwargs: Any) -> list[dict[str, Any]]:
     from main import detect_xxe
-    return await detect_xxe(url, _query_params(url))
+    return await detect_xxe(url, _query_params(url), headers or None, body or "")
 
 
 async def detect_command_injection_src(

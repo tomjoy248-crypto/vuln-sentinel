@@ -6,7 +6,8 @@
 
 from __future__ import annotations
 
-from urllib.parse import parse_qs, urlencode, urljoin, urlparse
+from typing import Any
+from urllib.parse import parse_qs, parse_qsl, urlencode, urljoin, urlparse
 
 import httpx
 
@@ -295,23 +296,225 @@ class SSRFDetector(BaseVulnDetector):
     async def detect(self, context: ScanContext) -> list[Finding]:
         from src_scanner import detect_ssrf_src
 
-        raw = await detect_ssrf_src(context.url)
+        raw = await detect_ssrf_src(context.url, context.headers)
         return [old_finding_to_finding(r) for r in raw]
 
 
 class IDORDetector(BaseVulnDetector):
-    """IDOR 检测插件。"""
+    """横向越权（IDOR）。
+
+    旧实现有两处硬伤，靶场 6 关里这关一直报 0 条：
+
+    1. 只认 query 里叫 ``id`` / ``uid`` 的参数。现实和靶场里大量接口把主键放在
+       路径段上（``/api/orders/1001``），这类接口一个都扫不到。
+    2. 请求不带认证头。需要登录的接口直接 401，检测器「跑过了」但什么都没测到。
+
+    判据也换了。原来是「相邻 id 返回的页面相似度 ≥ 0.92 就算风险」——公开的商品
+    列表、新闻详情、文档页全都满足这一条，等于给所有 REST 接口都报一条。现在只认
+    一种证据：**响应里的归属字段发生了跨用户跳变**。也就是先记下基线里「这条数据
+    属于谁」，换成相邻 id 后归来的人变了，而且新的归属值不等于我们请求的那个 id
+    （否则只是回显），这才说明服务端没做对象级鉴权。
+    """
 
     name = "idor"
-    version = "1.0"
+    version = "2.0"
     supported_depths = ["standard", "deep"]
 
-    async def detect(self, context: ScanContext) -> list[Finding]:
-        from main import detect_idor_risk
+    # 归属字段：这些 key 的值代表「这条数据是谁的」。命中其中之一才谈得上越权。
+    _OWNER_KEYS = (
+        "owner_id",
+        "ownerid",
+        "owner",
+        "user_id",
+        "userid",
+        "uid",
+        "account_id",
+        "author_id",
+        "member_id",
+        "customer_id",
+        "tenant_id",
+        "created_by",
+        "owner_user_id",
+    )
 
-        params = list(parse_qs(urlparse(context.url).query, keep_blank_values=True).keys())
-        raw = await detect_idor_risk(context.url, params)
-        return [old_finding_to_finding(r) for r in raw]
+    async def detect(self, context: ScanContext) -> list[Finding]:
+        from app.plugins.detectors._client import with_headers
+
+        variants = self._id_variants(context.url)
+        if not variants:
+            return []
+
+        headers = with_headers(context, {"Accept": "application/json, text/html;q=0.9, */*;q=0.8"})
+        try:
+            async with httpx.AsyncClient(follow_redirects=True, headers=headers) as client:
+                try:
+                    baseline = await client.get(context.url, timeout=8.0)
+                except Exception:
+                    return []
+                if baseline.status_code != 200:
+                    return []
+                base_owners = self._owners(baseline)
+                if not base_owners:
+                    # 响应里没有归属字段：这个接口要么不返回数据，要么跟身份无关。
+                    # 没有可判断的证据，宁可不报，也不拿"页面相似"去猜。
+                    return []
+
+                for alt_url, current_id in variants:
+                    try:
+                        resp = await client.get(alt_url, timeout=8.0)
+                    except Exception:
+                        continue
+                    if resp.status_code != 200:
+                        continue
+                    owners = self._owners(resp)
+                    # 归属值等于这次请求的主键时，很可能只是把 id 回显了一遍
+                    # （/users/1002 返回 {"user_id":1002}），不能算越权证据。
+                    foreign = [
+                        value
+                        for value in owners
+                        if value not in base_owners and str(value) != str(current_id)
+                    ]
+                    if not foreign:
+                        continue
+                    return [
+                        self._finding(context, alt_url, current_id, base_owners, foreign, resp)
+                    ]
+        except Exception:
+            return []
+        return []
+
+    @staticmethod
+    def _owners(resp: httpx.Response) -> set[Any]:
+        """从 JSON 响应里挑出归属字段的值。非 JSON 一律视为无证据。"""
+        try:
+            payload = resp.json()
+        except Exception:
+            return set()
+        found: set[Any] = set()
+        stack: list[Any] = [payload]
+        depth = 0
+        while stack and depth < 200:
+            depth += 1
+            node = stack.pop()
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    if key.lower().replace("-", "_") in IDORDetector._OWNER_KEYS and isinstance(
+                        value, (int, str)
+                    ):
+                        found.add(value)
+                    elif isinstance(value, (dict, list)):
+                        stack.append(value)
+            elif isinstance(node, list):
+                stack.extend(node[:20])
+        return found
+
+    @staticmethod
+    def _id_variants(url: str) -> list[tuple[str, str]]:
+        """把 URL 里的数字标识换成相邻值，返回 [(变体URL, 变体里用的那个 id)]。
+
+        路径段优先：``/api/orders/1001`` 比 ``?id=1001`` 更常见，也更不容易误伤
+        （query 里的数字可能是 page/limit 这类分页参数，改了只会翻页）。
+        """
+        parsed = urlparse(url)
+        variants: list[tuple[str, str]] = []
+
+        segments = parsed.path.split("/")
+        for index, segment in enumerate(segments):
+            if not segment.isdigit() or len(segment) > 12:
+                continue
+            # 只有 ID 段才值得换：前后都是纯数字、且不是版本号（v1/v2 通常带字母）
+            base = int(segment)
+            for offset in (1, 2, 3, 10):
+                mutated = list(segments)
+                mutated[index] = str(base + offset)
+                variants.append(
+                    (parsed._replace(path="/".join(mutated)).geturl(), str(base + offset))
+                )
+            if variants:
+                return variants
+
+        if parsed.query:
+            pairs = parse_qsl(parsed.query, keep_blank_values=True)
+            for index, (key, value) in enumerate(pairs):
+                if not value.isdigit() or len(value) > 12:
+                    continue
+                if key.lower() not in (
+                    "id",
+                    "uid",
+                    "user_id",
+                    "order_id",
+                    "item_id",
+                    "doc_id",
+                    "file_id",
+                    "account_id",
+                    "pid",
+                ):
+                    continue
+                for offset in (1, 2, 3, 10):
+                    mutated = list(pairs)
+                    mutated[index] = (key, str(int(value) + offset))
+                    variants.append(
+                        (
+                            parsed._replace(query=urlencode(mutated)).geturl(),
+                            str(int(value) + offset),
+                        )
+                    )
+                break
+        return variants
+
+    @staticmethod
+    def _finding(
+        context: ScanContext,
+        alt_url: str,
+        requested_id: str,
+        base_owners: set[Any],
+        foreign: list[Any],
+        resp: httpx.Response,
+    ) -> Finding:
+        return Finding(
+            title="水平越权：换个编号就读到了别人的数据",
+            type="idor",
+            severity="high",
+            description=(
+                f"`{urlparse(context.url).path}` 把资源主键直接暴露在地址里，服务端只校验"
+                f"「登录了」、不校验「这条数据是不是你的」。把编号从 `{requested_id}` 换成"
+                f"`{urlparse(alt_url).path.rsplit('/', 1)[-1]}` 后，响应里的归属字段从 "
+                f"`{sorted(map(str, base_owners))}` 变成了 `{sorted(map(str, foreign))}`，"
+                "而我们用的还是同一个身份。"
+            ),
+            url=alt_url,
+            location=VulnLocation(
+                url=alt_url,
+                parameter="id",
+                parameter_type="path",
+                snippet=urlparse(alt_url).path,
+            ),
+            evidence=Evidence(
+                extra={
+                    "baseline_owner": sorted(map(str, base_owners)),
+                    "foreign_owner": sorted(map(str, foreign)),
+                    "original_id": requested_id,
+                    "mutated_url": alt_url,
+                    "status_code": resp.status_code,
+                },
+                response_raw=(resp.text or "")[:2000],
+            ),
+            fix_suggestion=(
+                "查询时用会话里的用户身份拼条件（WHERE id = ? AND owner_id = 当前用户），"
+                "不要只按主键取；对管理类接口再做一次角色校验。"
+            ),
+            confidence="high",
+            owasp_category="A01 访问控制失效",
+            cwe_id="CWE-639",
+            fix=FixSuggestion(
+                generic="所有按主键取单条记录的接口，都必须带上归属条件。",
+                by_platform={
+                    "Python": "Order.objects.get(id=oid, owner=request.user)",
+                    "Java": "findByIdAndOwnerId(id, currentUserId)",
+                    "Node.js": "Model.findOne({ _id: id, owner: req.user.id })",
+                },
+            ),
+        )
 
 
 class FileUploadDetector(BaseVulnDetector):
@@ -510,5 +713,7 @@ class DeserializationDetector(BaseVulnDetector):
     async def detect(self, context: ScanContext) -> list[Finding]:
         from main import detect_insecure_deserialization
 
-        raw = await detect_insecure_deserialization(context.headers, context.url)
+        raw = await detect_insecure_deserialization(
+            context.headers, context.url, (context.method or "GET").upper()
+        )
         return [old_finding_to_finding(r) for r in raw]

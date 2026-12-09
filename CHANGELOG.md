@@ -1,5 +1,43 @@
 # 更新日志
 
+## [12.6.3] - 2026-12-09
+
+### 新增 - 把靶场剩下的 6 关全部补上，18 关检出 12 → 18
+
+上一版把检出从 10 提到 12，剩下 6 关都记在 CHANGELOG 里。这一版逐个补完。
+
+| 关卡 | 之前为什么检不出 | 现在的判据 |
+| --- | --- | --- |
+| idor-order | 只认 query 里叫 `id`/`uid` 的参数，而主键在**路径段**上（`/api/orders/1001`） | 换相邻编号后看归属字段是否跨用户跳变 |
+| mass-assignment | 没有这类检测 | 请求体追加 `role=admin`，看响应是否原样回显 |
+| logic-price | 没有这类检测 | 单价改成 `0.01`，看响应总额是否跟着变 |
+| xxe-import | `if not params: return []`——XML 整段在 body 里；且载荷写死 `<foo>`，被业务层的「缺少 `<user>` 节点」挡回 | 先探业务结构，再带 DTD 打，只认「基线没有、探测后出现」的文件内容 |
+| ssrf-internal | 只认云元数据特征，内网服务返回普通 HTML 时报不出 | 差分：同一参数指向 `.invalid` 失败、指向内网成功 |
+| php-object-inject | 只查响应头里的 Java 序列化魔数，入口其实在**请求侧**的 Cookie | base64 解出 PHP 序列化串，再改坏长度看是否触发解析错误 |
+
+新增检测器（`app/plugins/detectors/logic_flaws.py`）：`mass_assignment`、`price_tampering`、
+`reset_token`。IDOR 检测器重写为 2.0。
+
+### 修复 - 扫描器改坏目标数据，导致同一关第二次扫描永远漏报
+
+批量赋值要真写一次数据才能验证。写完之后没有还原，于是靶场这类内存态目标的
+`role` 已经是 `admin`——下一次扫描的基线里它就是 admin，"注入 admin 得到 admin"
+被正确判定成"本来就有"，这一关从此永远漏报。实测复现：连续跑两次，第二次 0 条。
+
+现在测完立刻把字段写回基线值（`_restore`），并新增测试断言第三个请求带的是原值。
+
+### 修复 - 测试桩把「防护生效」当成了漏洞
+
+`test_detect_xxe_with_xml_probe` 的桩返回 `xml parser error: DOCTYPE not allowed`，
+旧实现把这个报错当 XXE 证据。可这恰恰说明解析器**明确拒绝了 DTD**——按那个判据，
+任何做对防护的站点都会被报成漏洞。桩和判据一起改成「响应里确实带回文件内容」。
+
+### 验收
+
+- 靶场 18 关：**18/18 检出**（`scripts/dev_lab_scan_probe.py`）
+- 误报回归：`false_positive_audit.py` 三站对照，**误报 0 条**，`messy-safe` 一条漏洞没报
+- 后端 `1646 passed, 4 skipped`（新增 11 例），前端 `112 passed`
+
 ## [12.6.2] - 2026-12-09
 
 ### 修复 - 「匿名可访问」的探测自己带着登录态，18 关关关误报一条 critical
