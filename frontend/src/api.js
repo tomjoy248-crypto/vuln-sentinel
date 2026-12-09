@@ -293,8 +293,10 @@ export function loadAlerts(page = 1, limit = 20, unreadOnly = false) {
 export function markAlertRead(id) { return apiPost('/api/alerts/' + id + '/read', {}); }
 
 // AI Advisor
+// 注意：AI 状态查询统一走 main.js 里的 authFetch('/api/ai/status')。
+// 这里曾导出一个 aiStatus() 调的是 '/api/ai-status'（少一个斜杠，且无任何调用方），
+// 被 tree-shake 掉所以线上没暴露，但留着就是下一个坑，已删除。
 export function aiAdvisor(body) { return apiPost('/api/ai-advisor', body); }
-export function aiStatus() { return apiGet('/api/ai-status'); }
 
 export function adminAuditLogs(limit = 50, offset = 0, action = '', filters = {}) {
   let q = '/api/admin/audit-logs?limit=' + encodeURIComponent(limit) + '&offset=' + encodeURIComponent(offset);
