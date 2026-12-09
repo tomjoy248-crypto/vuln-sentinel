@@ -88,7 +88,13 @@ let _currentSummary = { critical: 0, high: 0, medium: 0, low: 0, info: 0, total:
  */
 export function isSRCFormat(data) {
   if (!data || !Array.isArray(data.findings)) return false;
-  if (data.findings.length === 0) return false;
+  if (data.findings.length === 0) {
+    // 零发现也要走同一套版式。早前这里遇到空数组一律 return false，
+    // 于是「一条都没扫到」的报告掉进老版式，出现一整屏模板话术，
+    // 而新版式的零发现结论卡永远看不到。靠扫描结果的固定字段来判断：
+    // 后端 /api/scan 不管有没有漏洞都会带 score / risk_level / summary。
+    return typeof data.score === 'number' && typeof data.risk_level === 'string' && !!data.summary;
+  }
   const first = data.findings[0];
   return first && typeof first === 'object' &&
     'id' in first && 'severity' in first && 'evidence' in first;
@@ -289,7 +295,7 @@ function renderQualityPanel(quality, dedupStats) {
           <span class="src-quality-title">扫描可信度</span>
         </div>
         <div class="src-quality-bars">
-          <div class="src-quality-bar-row">
+          ${coverage || reliability || depth ? `<div class="src-quality-bar-row">
             <span class="src-quality-bar-label">覆盖度</span>
             <div class="src-quality-bar"><div class="src-quality-bar-fill" style="width:${coverage}%;background:${coverage >= 80 ? '#73c990' : coverage >= 60 ? '#f0a732' : '#c75450'}"></div></div>
             <span class="src-quality-bar-val">${coverage}</span>
@@ -303,7 +309,7 @@ function renderQualityPanel(quality, dedupStats) {
             <span class="src-quality-bar-label">深度</span>
             <div class="src-quality-bar"><div class="src-quality-bar-fill" style="width:${depth}%;background:${depth >= 80 ? '#73c990' : depth >= 60 ? '#f0a732' : '#c75450'}"></div></div>
             <span class="src-quality-bar-val">${depth}</span>
-          </div>
+          </div>` : `<span class="src-quality-note">本次扫描未返回细分指标，只给总分</span>`}
         </div>
         <button class="src-quality-expand" id="src-quality-expand-btn">展开</button>
       </div>
@@ -449,6 +455,19 @@ function renderHeader(score, riskLevel, summary, url, data) {
   const highlights = buildManagementHighlights(_currentFindings, summary);
   const priorityItems = highlights.priorities.map((item, index) => `<div class="src-report-priority-item"><span class="src-report-priority-index">${index + 1}</span><span>${escapeHtml(item)}</span></div>`).join('');
 
+  // 零发现时不要照搬那套「执行摘要 / 管理层关注 / 检测摘要 / 修复优先级」的模板话术：
+  // 一个 0 项结果的报告写满处置流程，看起来像模板没填数据。这里换成一句结论 + 下一步。
+  const cleanBlock = `
+        <div class="result-clean">
+          <div class="result-clean-title">本次未发现可确认的风险项</div>
+          <div class="result-clean-text">已完成的检测项都没有取得可利用的证据，评分 ${score}（${escapeHtml(riskLevel)}）。这不代表绝对安全，常见原因是目标有登录墙、WAF/CDN 拦截或扫描深度不够。</div>
+          <ul class="result-clean-list">
+            <li>换用「深度扫描」再跑一次，覆盖更多路径与参数</li>
+            <li>把这份结果留作基线，之后每次复测对比评分变化</li>
+            <li>如需对外交付，可导出报告作为本次体检记录</li>
+          </ul>
+        </div>`;
+
   return `
     <div class="src-report-header fade-in-up">
       <div class="src-score-wrap">
@@ -479,7 +498,7 @@ function renderHeader(score, riskLevel, summary, url, data) {
           ${exportBtn}
           <button class="src-export-btn" id="src-copy-summary" title="复制当前报告摘要">复制摘要</button>
         </div>
-        <div class="src-report-summary">${escapeHtml(reportSummary)}</div>
+        ${severityTotal === 0 ? cleanBlock : `<div class="src-report-summary">${escapeHtml(reportSummary)}</div>
         <div class="src-report-intro">${escapeHtml(reportIntro)}</div>
         <div class="src-report-exec-summary">
           <div class="src-report-exec-title">执行摘要</div>
@@ -507,7 +526,7 @@ function renderHeader(score, riskLevel, summary, url, data) {
             <button class="src-filter-btn" onclick="navigateTo('fixer')">修复</button>
           </div>
           ${actionHint}
-        </div>
+        </div>`}
       </div>
     </div>
   `;
@@ -522,7 +541,8 @@ function renderFindingList(findings, selectedIndex) {
   html += '</div>';
   html += '<div class="src-list-items">';
   if (findings.length === 0) {
-    html += '<div class="src-empty">' + (_hideLikelyFp ? '筛选下没有结果' : '暂无结果') + '</div>';
+    const hint = _hideLikelyFp ? '筛选下没有结果' : '本次扫描未发现可确认的风险项';
+    html += '<div class="src-empty">' + hint + '</div>';
   } else {
     visibleFindings.forEach((f, i) => {
       const sev = (f.severity || 'info').toLowerCase();
@@ -571,6 +591,10 @@ function renderFindingList(findings, selectedIndex) {
 
 function renderFindingDetail(finding, index) {
   if (!finding) {
+    // 零发现时左侧列表本来就是空的，再让人「从左侧选择一项」等于指了个不存在的入口。
+    if (_currentFindings.length === 0) {
+      return '<div class="src-empty-detail">本次扫描没有可处置的风险项。<br><span style="font-size:12px">想覆盖更多入口可以换「深度扫描」再跑一次，或把这份结果作为基线留档。</span></div>';
+    }
     return '<div class="src-empty-detail">从左侧选择一项查看证据和建议</div>';
   }
   const sev = (finding.severity || 'info').toLowerCase();
@@ -763,10 +787,13 @@ function renderFindingDetail(finding, index) {
     </div>`;
   }
 
-  // 元信息
-  html += `<div class="src-detail-footer">
-    <span>发现时间：${formatDate(finding.discovered_at || '')}</span>
-  </div>`;
+  // 元信息：没有时间就别渲染「发现时间：-」，一个横杠看起来像字段没填
+  const discoveredAt = formatDate(finding.discovered_at || '');
+  if (discoveredAt && discoveredAt !== '-') {
+    html += `<div class="src-detail-footer">
+      <span>发现时间：${discoveredAt}</span>
+    </div>`;
+  }
 
   html += '</div>';
   return html;
@@ -1219,6 +1246,7 @@ export function injectSRCStyles() {
     .src-quality-bar { flex:1; height:8px; background:var(--bg-secondary); border-radius:4px; overflow:hidden; }
     .src-quality-bar-fill { height:100%; border-radius:4px; transition:width 0.6s ease; }
     .src-quality-bar-val { width:28px; font-size:12px; font-weight:600; text-align:right; }
+    .src-quality-note { font-size:12px; color:var(--text-secondary); }
     .src-quality-expand { background:var(--bg-secondary); border:1px solid var(--border); color:var(--text-secondary); padding:4px 10px; border-radius:var(--radius-xs); font-size:11px; cursor:pointer; white-space:nowrap; }
     .src-quality-expand:hover { border-color:var(--primary); color:var(--primary-light); }
     .src-quality-detail { padding:0 18px 14px; border-top:1px solid var(--border-light); }

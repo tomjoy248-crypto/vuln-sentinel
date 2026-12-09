@@ -610,7 +610,16 @@ export const APP_TEMPLATE = `</head>
 
   <button class="back-btn" onclick="navigateTo('home')" style="margin-bottom:12px">返回首页</button>
 
-  <div id="result-content"></div>
+  <div id="result-content">
+    <div class="card result-empty" id="result-empty">
+      <div class="result-empty-title">还没有可查看的扫描报告</div>
+      <p class="result-empty-desc">在扫描页填入网址发起一次检测，结果会自动出现在这里。历史上做过的扫描也可以在「历史记录」里回看。</p>
+      <div class="result-empty-actions">
+        <button class="btn btn-primary" onclick="navigateTo('home')">去发起扫描</button>
+        <button class="btn btn-secondary" onclick="navigateTo('profile')">查看历史记录</button>
+      </div>
+    </div>
+  </div>
 
 </div>
 

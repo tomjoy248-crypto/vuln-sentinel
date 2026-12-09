@@ -259,3 +259,47 @@ describe('CTF 靶场页', () => {
     expect(document.getElementById('lab-hint-list').textContent).toContain('先改数字试试');
   });
 });
+
+describe('multipart 请求体换行', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mountDom();
+  });
+
+  it('multipart 的纯 LF body 发送前补成 CRLF', async () => {
+    const lab = await loadLab();
+    expect(lab.normalizeBody({ 'Content-Type': 'multipart/form-data; boundary=----lab' },
+      '------lab\nContent-Disposition: form-data; name="file"\n\nPNG\n------lab--\n'))
+      .toBe('------lab\r\nContent-Disposition: form-data; name="file"\r\n\r\nPNG\r\n------lab--\r\n');
+  });
+
+  it('已经带 CRLF 的 body 原样不动', () => {
+    return import('./lab.js').then((lab) => {
+      const body = '--b\r\n\r\nX\r\n--b--\r\n';
+      expect(lab.normalizeBody({ 'content-type': 'multipart/form-data; boundary=b' }, body))
+        .toBe(body);
+    });
+  });
+
+  it('非 multipart 的 body 一个字节都不改', async () => {
+    const lab = await loadLab();
+    expect(lab.normalizeBody({ 'Content-Type': 'application/x-www-form-urlencoded' }, 'a=1\nb=2'))
+      .toBe('a=1\nb=2');
+  });
+
+  it('textarea 吃掉了 CR，发送时要补回来（真实链路）', async () => {
+    const lab = await loadLab();
+    document.querySelector('[data-id="idor-order"]').click();
+    // textarea 的 value 会把 \r\n 规范成 \n，这里模拟的就是界面上实际存下来的文本
+    const textarea = document.getElementById('lab-body');
+    textarea.value = '------lab\nContent-Disposition: form-data; name="file"; filename="s.phtml"\n\nPNG\n------lab--\n';
+    expect(textarea.value.includes('\r')).toBe(false);
+    document.getElementById('lab-headers').value =
+      'Content-Type: multipart/form-data; boundary=----lab';
+    document.getElementById('lab-send').click();
+    await tick();
+    const sent = mocks.apiPost.mock.calls.at(-1)[1];
+    expect(sent.body).toContain('\r\n');
+    expect(sent.headers['Content-Type']).toContain('multipart/form-data');
+  });
+});

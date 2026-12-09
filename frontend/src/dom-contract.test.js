@@ -59,6 +59,42 @@ describe('模板标识符', () => {
     expect(offenders).toEqual([]);
   });
 
+  it('模板里没有重复 id（同 id 两份 = 一套没人赋值）', () => {
+    // 12.6.5 之前的首页统计卡有两组同 id，一组写死不更新、一组由脚本更新，
+    // 结果页面上永远看到写死的那组。重复 id 是「两套实现」最直接的信号。
+    const seen = new Map();
+    const dups = [];
+    const re = /\bid="([^"]+)"/g;
+    let m;
+    while ((m = re.exec(APP_TEMPLATE)) !== null) {
+      seen.set(m[1], (seen.get(m[1]) || 0) + 1);
+      if (seen.get(m[1]) === 2) dups.push(m[1]);
+    }
+    expect(dups).toEqual([]);
+  });
+
+  it('请求路径里没有中文（会把接口打成 404）', () => {
+    // /api/public-演示-scan 这种：后端路由是 public-demo-scan，前端 404，
+    // 界面上表现为「样例报告」按钮点了没反应，控制台只有一条 404。
+    const offenders = [];
+    jsFiles().forEach(function (file) {
+      const src = fs.readFileSync(file, 'utf8');
+      const re = /['"`](\/[A-Za-z0-9/._-]*[\u4e00-\u9fff][^'"`]*)['"`]/g;
+      let m;
+      while ((m = re.exec(src)) !== null) {
+        offenders.push(path.relative(here, file) + ' -> ' + m[1]);
+      }
+    });
+    expect(offenders).toEqual([]);
+  });
+
+  it('报告页有默认空态，不是空容器', () => {
+    expect(APP_TEMPLATE).toContain('id="result-empty"');
+    const css = fs.readFileSync(path.join(here, 'style.css'), 'utf8');
+    expect(css).toContain('.result-empty-title');
+    expect(css).toContain('.result-clean');
+  });
+
   it('接口令牌框和归属验证令牌框用的是 ASCII 标识符', () => {
     expect(APP_TEMPLATE).toContain('id="api-token-input"');
     expect(APP_TEMPLATE).toContain('id="verify-token"');

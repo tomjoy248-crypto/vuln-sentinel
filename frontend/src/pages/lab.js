@@ -313,18 +313,35 @@ function parseHeaders(text) {
   return out;
 }
 
+/**
+ * multipart 的分段靠 CRLF，而 textarea 会把 \r\n 规范成 \n（HTML 规范要求），
+ * 所以界面里的 multipart 请求体永远是纯 LF。直接发出去服务端只会回
+ * 「缺少 file 文件字段」——上传关在界面上根本打不通。
+ * 这里在发送前把 LF 补成 CRLF；已经带 CRLF 的原样发。
+ */
+export function normalizeBody(headers, body) {
+  const text = String(body || '');
+  const entries = Object.entries(headers || {});
+  const ctEntry = entries.find(([k]) => k.toLowerCase() === 'content-type');
+  const contentType = String((ctEntry && ctEntry[1]) || '');
+  if (!/multipart\/form-data/i.test(contentType)) return text;
+  if (text.includes('\r\n')) return text;
+  return text.replace(/\r?\n/g, '\r\n');
+}
+
 async function sendRequest() {
   if (!_current) return;
   const btn = $('lab-send');
   if (btn) btn.disabled = true;
   setStatus('发送中…');
   try {
+    const headers = parseHeaders($('lab-headers').value);
     const res = await apiPost('/api/ctf/send', {
       challenge_id: _current,
       method: $('lab-method').value,
       path: $('lab-path').value,
-      headers: parseHeaders($('lab-headers').value),
-      body: $('lab-body').value,
+      headers: headers,
+      body: normalizeBody(headers, $('lab-body').value),
     });
     if (!res || !res.success) throw new Error(res && res.error);
     renderResponse(res.data);

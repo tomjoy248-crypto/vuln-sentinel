@@ -3153,3 +3153,22 @@ color: #bbbbbb;
 .lab-tool-btns { display: flex; gap: 7px; flex-wrap: wrap; }
 .lab-tool-output { margin: 0; padding: 9px 11px; max-height: 180px; overflow: auto; background: var(--code-bg); border: 1px solid var(--border-light); border-radius: 2px; font-family: var(--font); font-size: 12px; line-height: 1.6; color: var(--text); white-space: pre-wrap; word-break: break-all; }
 .lab-tool-output.placeholder { color: var(--text-lighter); }
+
+/* 报告页空态：直接进「扫描结果」而没有任何数据时，别给一片纯白/纯黑。
+   历史上这里是空容器，页面只剩标题和返回按钮，看起来像白屏故障。 */
+.result-empty { padding: 48px 28px; text-align: center; }
+.result-empty-title { font-size: 16px; font-weight: 700; color: var(--text); margin-bottom: 10px; }
+.result-empty-desc { max-width: 460px; margin: 0 auto 20px; font-size: 13px; line-height: 1.8; color: var(--text-secondary); }
+.result-empty-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+
+/* 零发现报告：结论卡替代那一整段「执行摘要/管理层关注」的套话 */
+.result-clean {
+  margin: 0 0 16px;
+  padding: 20px 22px;
+  border: 1px solid rgba(115, 201, 144, 0.3);
+  border-radius: var(--radius);
+  background: rgba(115, 201, 144, 0.08);
+}
+.result-clean-title { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 700; color: #73c990; margin-bottom: 8px; }
+.result-clean-text { font-size: 13px; line-height: 1.9; color: var(--text-secondary); }
+.result-clean-list { margin: 10px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.9; color: var(--text-secondary); }

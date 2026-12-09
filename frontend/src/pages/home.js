@@ -755,198 +755,6 @@ function downloadAuditReport() {
   });
 }
 
-// ----- loadTrend -----
-function loadTrend() {
-  let panel = document.getElementById('trend-panel');
-  if (!isLoggedIn() || !panel) return;
-  panel.style.display = 'block';
-
-  authFetch('/api/trend?limit=30').then(function(r) { return r.json(); }).then(function(data) {
-    let summary = data.summary || {};
-    let series = data.series || {};
-    let urls = data.urls || [];
-
-    // 统计摘要标签
-    let summaryEl = document.getElementById('trend-summary');
-    if (summaryEl) {
-      let tags = [];
-      if (summary.total_scans > 0) {
-        tags.push('<span style="font-size:12px;padding:3px 10px;border-radius:2px;background:rgba(75,110,175,0.12);color:#4b6eaf;font-weight:600">平均 ' + summary.avg_score + ' 分</span>');
-        if (summary.improved) {
-          tags.push('<span style="font-size:12px;padding:3px 10px;border-radius:2px;background:rgba(115,201,144,0.12);color:#73c990;font-weight:600"> 评分上升中</span>');
-        } else if (summary.total_scans > 1) {
-          tags.push('<span style="font-size:12px;padding:3px 10px;border-radius:2px;background:rgba(199,84,80,0.12);color:#c75450;font-weight:600"> 评分下降中</span>');
-        }
-      }
-      summaryEl.innerHTML = tags.join('');
-    }
-
-    // 无数据时显示空状态
-    let emptyEl = document.getElementById('trend-empty');
-    let canvas = document.getElementById('trend-canvas');
-    if (summary.total_scans === 0) {
-      if (emptyEl) emptyEl.style.display = 'flex';
-      if (canvas) canvas.style.display = 'none';
-      return;
-    }
-    if (emptyEl) emptyEl.style.display = 'none';
-    if (canvas) canvas.style.display = 'block';
-
-    // 绘制折线图
-    drawTrendChart(series, urls);
-  }).catch(function() {});
-}
-
-// ----- drawTrendChart -----
-function drawTrendChart(series, urls) {
-  let canvas = document.getElementById('trend-canvas');
-  if (!canvas) return;
-  let ctx = canvas.getContext('2d');
-  let dpr = window.devicePixelRatio || 1;
-  let rect = canvas.parentElement.getBoundingClientRect();
-  canvas.width = rect.width * dpr;
-  canvas.height = rect.height * dpr;
-  ctx.scale(dpr, dpr);
-  let W = rect.width;
-  let H = rect.height;
-
-  // 收集所有数据点
-  let colors = ['#4b6eaf', '#73c990', '#f0a732', '#c75450', '#c75450', '#4b6eaf', '#4b6eaf'];
-  let datasets = [];
-  let all评分s = [];
-  for (let i = 0; i < urls.length; i++) {
-    let url = urls[i];
-    let points = series[url] || [];
-    if (points.length === 0) continue;
-    let scores = points.map(function(p) { return p.score; });
-    all评分s = all评分s.concat(scores);
-    datasets.push({ url: url, points: points, color: colors[i % colors.length] });
-  }
-
-  if (datasets.length === 0 || all评分s.length === 0) return;
-
-  // 图表参数
-  let padding = { top: 20, right: 20, bottom: 30, left: 45 };
-  let chartW = W - padding.left - padding.right;
-  let chartH = H - padding.top - padding.bottom;
-  let min评分 = Math.max(Math.min.apply(null, all评分s) - 5, 0);
-  let max评分 = Math.min(Math.max.apply(null, all评分s) + 5, 100);
-  let scoreRange = max评分 - min评分 || 1;
-
-  // 清空
-  ctx.clearRect(0, 0, W, H);
-
-  // 绘制网格线
-  ctx.strokeStyle = 'rgba(255,255,255,0.06)';
-  ctx.lineWidth = 1;
-  let gridLines = 5;
-  for (let g = 0; g <= gridLines; g++) {
-    let y = padding.top + (g / gridLines) * chartH;
-    ctx.beginPath();
-    ctx.moveTo(padding.left, y);
-    ctx.lineTo(W - padding.right, y);
-    ctx.stroke();
-    // Y 轴标签
-    let val = Math.round(max评分 - (g / gridLines) * scoreRange);
-    ctx.fillStyle = 'rgba(255,255,255,0.4)';
-    ctx.font = '10px sans-serif';
-    ctx.textAlign = 'right';
-    ctx.fillText(val, padding.left - 8, y + 3);
-  }
-
-  // 绘制安全区间背景
-  let safeY = padding.top + ((max评分 - 90) / scoreRange) * chartH;
-  let warnY = padding.top + ((max评分 - 70) / scoreRange) * chartH;
-  ctx.fillStyle = 'rgba(115,201,144,0.05)';
-  ctx.fillRect(padding.left, safeY, chartW, padding.top - safeY + chartH);
-  ctx.fillStyle = 'rgba(240,167,50,0.05)';
-  ctx.fillRect(padding.left, warnY, chartW, safeY - warnY);
-
-  // 为每个数据集绘制折线和点
-  for (let d = 0; d < datasets.length; d++) {
-    let ds = datasets[d];
-    let pts = ds.points;
-    let n = pts.length;
-    if (n < 1) continue;
-
-    // 计算 x 坐标（等间距分布）
-    let xCoords = [];
-    for (let p = 0; p < n; p++) {
-      xCoords.push(padding.left + (n > 1 ? (p / (n - 1)) * chartW : chartW / 2));
-    }
-
-    // 绘制填充区域
-    ctx.beginPath();
-    for (let p = 0; p < n; p++) {
-      let x = xCoords[p];
-      let y = padding.top + ((max评分 - pts[p].score) / scoreRange) * chartH;
-      if (p === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.lineTo(xCoords[n - 1], padding.top + chartH);
-    ctx.lineTo(xCoords[0], padding.top + chartH);
-    ctx.closePath();
-    ctx.fillStyle = ds.color + '15';
-    ctx.fill();
-
-    // 绘制折线
-    ctx.beginPath();
-    ctx.strokeStyle = ds.color;
-    ctx.lineWidth = 2.5;
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    for (let p = 0; p < n; p++) {
-      let x = xCoords[p];
-      let y = padding.top + ((max评分 - pts[p].score) / scoreRange) * chartH;
-      if (p === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-
-    // 绘制数据点
-    for (let p = 0; p < n; p++) {
-      let x = xCoords[p];
-      let y = padding.top + ((max评分 - pts[p].score) / scoreRange) * chartH;
-      ctx.beginPath();
-      ctx.arc(x, y, 4, 0, Math.PI * 2);
-      ctx.fillStyle = ds.color;
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(x, y, 2, 0, Math.PI * 2);
-      ctx.fillStyle = '#fff';
-      ctx.fill();
-    }
-
-    // 最后一个点高亮（显示分数）
-    if (n > 0) {
-      let lastX = xCoords[n - 1];
-      let lastY = padding.top + ((max评分 - pts[n - 1].score) / scoreRange) * chartH;
-      ctx.beginPath();
-      ctx.arc(lastX, lastY, 6, 0, Math.PI * 2);
-      ctx.fillStyle = ds.color + '40';
-      ctx.fill();
-      ctx.beginPath();
-      ctx.arc(lastX, lastY, 3.5, 0, Math.PI * 2);
-      ctx.fillStyle = ds.color;
-      ctx.fill();
-    }
-  }
-
-  // 图例
-  let legendEl = document.getElementById('trend-legend');
-  if (legendEl) {
-    let legendHtml = '';
-    for (let d = 0; d < datasets.length; d++) {
-      let host = getHost(datasets[d].url);
-      legendHtml += '<div style="display:flex;align-items:center;gap:5px;font-size:12px">';
-      legendHtml += '<div style="width:10px;height:3px;border-radius:2px;background:' + datasets[d].color + '"></div>';
-      legendHtml += '<span style="color:var(--text-secondary)">' + escapeHtml(host) + '</span>';
-      legendHtml += '</div>';
-    }
-    legendEl.innerHTML = legendHtml;
-  }
-}
-
 // ----- loadPublicDemo -----
 async function loadPublicDemo() {
   let select = document.getElementById('public-report-host');
@@ -956,7 +764,7 @@ async function loadPublicDemo() {
   let c = document.getElementById('public-report-content');
   if (c) c.innerHTML = '<div style="height:120px;border-radius:2px;margin-top:12px;background:#3c3f41;border:1px solid #555555;display:flex;align-items:center;justify-content:center;color:#808080;font-size:13px">扫描中…</div>';
   try {
-    let r = await authFetch('/api/public-演示-scan', {
+    let r = await authFetch('/api/public-demo-scan', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url: url })
@@ -989,8 +797,20 @@ function renderDemoReport(d) {
   if (summary.high) findingsSummary.push(summary.high + ' 高风险');
   if (summary.medium) findingsSummary.push(summary.medium + ' 中风险');
   if (summary.low) findingsSummary.push(summary.low + ' 低风险');
-  let waf = d.waf || [];
-  let wafText = waf.length ? waf.map(function(w){ return w.name; }).join('、') : '未检测到 WAF';
+  // 后端的 waf 字段是字符串（"cloudflare"），不是数组——早前这里按数组 map，
+  // 直接把「样例报告」打成 "waf.map is not a function"，卡片永远停在「扫描中…」。
+  let waf = d.waf;
+  let wafList = Array.isArray(d.waf_list) ? d.waf_list : null;
+  let wafText = '未检测到 WAF';
+  if (wafList && wafList.length) {
+    wafText = wafList.map(function(w){ return typeof w === 'string' ? w : (w && w.name) || ''; })
+      .filter(Boolean).join('、');
+  } else if (Array.isArray(waf) && waf.length) {
+    wafText = waf.map(function(w){ return typeof w === 'string' ? w : (w && w.name) || ''; })
+      .filter(Boolean).join('、');
+  } else if (typeof waf === 'string' && waf.trim()) {
+    wafText = waf.trim();
+  }
   let headers = d.raw_headers || {};
   let presentHeaders = Object.keys(headers);
   let missingCritical = [];
@@ -1016,7 +836,9 @@ function renderDemoReport(d) {
     html += '<div style="font-size:12px;color:#f0a732;margin-top:2px">' + escapeHtml(d.note) + '</div>';
   }
   html += '<div style="font-size:14px;font-weight:600;margin-top:2px">' + d.final_url + '</div>';
-  html += '<div style="font-size:12px;color:var(--text-secondary);margin-top:2px">HTTPS: ' + (d.is_https ? '是' : '否') + ' · WAF: ' + wafText + ' · 风险等级: <strong style="color:' + color + '">' + (d.risk_level || '未知') + '</strong></div></div>';
+  // 后端有 risk_level_zh（"中风险"），直接打 risk_level 会把 "medium" 这种枚举值露给用户
+  let riskLabel = d.risk_level_zh || d.risk_level || '未知';
+  html += '<div style="font-size:12px;color:var(--text-secondary);margin-top:2px">HTTPS: ' + (d.is_https ? '是' : '否') + ' · WAF: ' + wafText + ' · 风险等级: <strong style="color:' + color + '">' + riskLabel + '</strong></div></div>';
   html += '<div style="text-align:right"><div style="font-size:32px;font-weight:700;color:' + color + '">' + score + '</div>';
   html += '<div style="font-size:12px;color:var(--text-secondary)">/ 100 分</div></div>';
   html += '</div>';
@@ -4513,8 +4335,6 @@ window.retryScanWithUrl = retryScanWithUrl;
 window.backToScanInput = backToScanInput;
 window.calculateScore = calculateScore;
 window.loadDashboard = loadDashboard;
-window.loadTrend = loadTrend;
-window.drawTrendChart = drawTrendChart;
 window.renderRadarChart = renderRadarChart;
 window.buildRadarSvg = buildRadarSvg;
 window.animateScoreProgress = animateScoreProgress;
@@ -4646,8 +4466,6 @@ function buildTrendSvg(points, labels, days) {
 // ===== ES module exports =====
 export {
   loadDashboard,
-  loadTrend,
-  drawTrendChart,
   renderRadarChart,
   buildRadarSvg,
   animateScoreProgress,

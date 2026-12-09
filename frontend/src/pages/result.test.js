@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { getRiskSurfaceLabel, groupFindingsByRiskSurface, renderSRCResult } from './result.js';
+import { getRiskSurfaceLabel, groupFindingsByRiskSurface, renderSRCResult, isSRCFormat } from './result.js';
 
 const sampleFindings = [
   {
@@ -78,5 +78,37 @@ describe('result page risk-surface views', () => {
     expect(content).toContain('检测摘要');
     expect(content).toContain('管理层关注');
     expect(content).toContain('修复优先级路线');
+  });
+});
+
+describe('零发现的报告', () => {
+  const cleanScan = {
+    url: 'https://clean.example.com',
+    score: 96,
+    risk_level: '安全',
+    scan_id: 9001,
+    findings: [],
+    summary: { critical: 0, high: 0, medium: 0, low: 0, info: 0, total: 0, fp_count: 0 },
+  };
+
+  it('零发现也走新版式（靠 score / risk_level / summary 判定）', () => {
+    expect(isSRCFormat(cleanScan)).toBe(true);
+    expect(isSRCFormat({ findings: [] })).toBe(false);
+  });
+
+  it('零发现时给结论卡，而不是一屏处置套话', () => {
+    renderSRCResult(cleanScan);
+    const content = document.getElementById('result-content');
+    expect(content.querySelector('.result-clean')).not.toBeNull();
+    expect(content.textContent).toContain('本次未发现可确认的风险项');
+    expect(content.textContent).not.toContain('执行摘要');
+    expect(content.textContent).not.toContain('修复优先级路线');
+  });
+
+  it('零发现时列表和详情都说明白，不让人去点不存在的项', () => {
+    renderSRCResult(cleanScan);
+    expect(document.querySelector('.src-empty').textContent).toContain('未发现可确认的风险项');
+    expect(document.querySelector('.src-empty-detail').textContent).toContain('没有可处置的风险项');
+    expect(document.querySelector('.src-empty-detail').textContent).not.toContain('从左侧选择一项');
   });
 });
