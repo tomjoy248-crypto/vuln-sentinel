@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>Vuln Sentinel v12.6.10 变更说明</title>
+<style>
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    width: 210mm; height: 297mm;
+    padding: 13mm 16mm 10mm;
+    font-family: "Microsoft YaHei", "PingFang SC", "Source Han Sans CN", sans-serif;
+    font-size: 8.8pt; line-height: 1.45; color: #1b1f24;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  .mono { font-family: "Cascadia Mono", Consolas, "Courier New", monospace; }
+
+  header { border-bottom: 1.3pt solid #1b2a3f; padding-bottom: 3.6mm; }
+  .kicker { font-size: 7pt; letter-spacing: 0.2em; color: #8b93a1; margin-bottom: 1.6mm; }
+  .title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 6mm; }
+  h1 { font-size: 14.5pt; line-height: 1.25; margin: 0; font-weight: 700; letter-spacing: -0.005em; }
+  h1 .sub { display: block; font-size: 9pt; font-weight: 400; color: #4a5568; margin-top: 1.2mm; }
+  .ver { text-align: right; white-space: nowrap; padding-top: 0.6mm; }
+  .ver .tag {
+    display: inline-block; font-size: 11.5pt; font-weight: 700; color: #fff;
+    background: #1b2a3f; padding: 1mm 3mm; border-radius: 0.8mm;
+    font-family: "Cascadia Mono", Consolas, monospace;
+  }
+  .ver .date { font-size: 7.2pt; color: #8b93a1; margin-top: 1.2mm; }
+
+  .meta { display: flex; margin-top: 3.2mm; border: 0.6pt solid #d5dbe3; border-radius: 0.8mm; overflow: hidden; }
+  .meta div { flex: 1; padding: 1.6mm 2.6mm; border-right: 0.6pt solid #d5dbe3; }
+  .meta div:last-child { border-right: 0; }
+  .meta dt { font-size: 6.8pt; color: #8b93a1; letter-spacing: 0.04em; }
+  .meta dd { margin: 0.3mm 0 0; font-size: 8.4pt; font-weight: 600; }
+  .meta .fix { color: #a8321c; }
+  .meta .low { color: #1f7a4c; }
+
+  .lead {
+    margin-top: 3mm; padding: 2.4mm 3.2mm; background: #f5f7fa;
+    border-left: 2pt solid #1b2a3f; font-size: 8.9pt; line-height: 1.5;
+  }
+
+  section { margin-top: 3.4mm; }
+  h2 {
+    font-size: 9.2pt; font-weight: 700; margin: 0 0 1.8mm;
+    display: flex; align-items: baseline; gap: 2mm;
+  }
+  h2 .n { font-family: "Cascadia Mono", Consolas, monospace; font-size: 7.8pt; color: #fff;
+          background: #55637a; padding: 0.3mm 1.5mm; border-radius: 0.6mm; }
+  h2 .en { font-size: 6.8pt; font-weight: 400; color: #a2aab8; letter-spacing: 0.12em; }
+  h2::after { content: ""; flex: 1; height: 0.5pt; background: #e2e7ee; transform: translateY(-0.6mm); }
+
+  .facts { list-style: none; margin: 0; padding: 0; }
+  .facts li { display: flex; gap: 2.6mm; padding: 0.75mm 0; border-bottom: 0.4pt dashed #e6eaf0; }
+  .facts li:last-child { border-bottom: 0; }
+  .facts .k { flex: 0 0 21mm; font-size: 7.8pt; color: #55637a; font-weight: 600; }
+  .facts .v { flex: 1; }
+  .facts .v .mono { font-size: 7.8pt; background: #f0f3f7; padding: 0 0.9mm; border-radius: 0.4mm; }
+
+  .flow { margin-top: 2.4mm; }
+  .flow svg { display: block; width: 100%; height: auto; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 8pt; }
+  thead th { background: #eef1f6; text-align: left; font-weight: 700; font-size: 7.6pt;
+             color: #3c4658; padding: 1.5mm 2.2mm; border-bottom: 0.8pt solid #c8d0dc; }
+  tbody td { padding: 1.25mm 2.2mm; border-bottom: 0.4pt solid #e6eaf0; vertical-align: top; }
+  tbody tr:last-child td { border-bottom: 0.8pt solid #c8d0dc; }
+  td.before { color: #8d939e; }
+  td.after { color: #16324f; font-weight: 600; }
+  td.item { font-weight: 600; white-space: nowrap; }
+  .chg { font-family: "Cascadia Mono", Consolas, monospace; font-size: 7.7pt; }
+  .note { margin: 1.8mm 0 0; font-size: 7.9pt; color: #4a5568; }
+
+  .checks { display: grid; grid-template-columns: 1fr 1fr; gap: 0.9mm 4.4mm; }
+  .chk { display: flex; gap: 1.6mm; font-size: 8pt; line-height: 1.35; }
+  .chk .m { color: #1f7a4c; font-weight: 700; }
+
+  .impact { display: grid; grid-template-columns: 1fr 1fr; gap: 1.8mm; }
+  .card { border: 0.6pt solid #d5dbe3; border-radius: 0.8mm; padding: 2mm 2.6mm; }
+  .card h3 { margin: 0 0 0.8mm; font-size: 7.9pt; color: #3c4658; }
+  .card p { margin: 0; font-size: 7.9pt; color: #4a5568; line-height: 1.42; }
+  .card.warn { border-color: #f0c9bf; background: #fdf7f5; }
+  .card.warn h3 { color: #a8321c; }
+  .card.warn b { color: #a8321c; white-space: nowrap; }
+
+  footer { margin-top: 3mm; padding-top: 1.6mm; border-top: 0.5pt solid #e2e7ee;
+           display: flex; justify-content: space-between; align-items: flex-end; gap: 8mm;
+           font-size: 6.9pt; color: #9aa3b2; line-height: 1.45; }
+  footer .left { flex: 1 1 auto; min-width: 0; padding-right: 2mm; }
+  footer .sha { flex: 0 0 46mm; text-align: right; white-space: nowrap; }
+  footer .mono { color: #6b7484; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="kicker">CHANGE NOTE · VULN SENTINEL</div>
+  <div class="title-row">
+    <h1>XML 场景粗筛过窄，整类接口不被探测
+      <span class="sub">缺陷修复 · 检测能力回归 · 无接口与数据结构变更</span>
+    </h1>
+    <div class="ver">
+      <span class="tag">v12.6.10</span>
+      <div class="date">2026-12-10 发布</div>
+    </div>
+  </div>
+  <dl class="meta">
+    <div><dt>版本类型</dt><dd class="fix">缺陷修复</dd></div>
+    <div><dt>影响范围</dt><dd>XML / SOAP 类目标</dd></div>
+    <div><dt>升级风险</dt><dd class="low">低 · 覆盖安装</dd></div>
+    <div><dt>变更文件</dt><dd>11 个 / 代码 2 个</dd></div>
+    <div><dt>提交</dt><dd class="mono">93e9879</dd></div>
+  </dl>
+</header>
+
+<div class="lead">
+  <b>一句话：</b>12.6.3 给 XXE 检测加前置粗筛时只认 <span class="mono">.xml</span> 字面量，<span class="mono">POST /xml</span>、<span class="mono">/api/xml</span> 这类最常见的 XML 接口全部被挡在门外——不是「探测了没回连」，而是<b>带外探测连登记都没登记</b>，盲 XXE 在这类目标上永远报不出来，界面也看不出异常。
+</div>
+
+<section>
+  <h2><span class="n">01</span>问题与根因<span class="en">PROBLEM</span></h2>
+  <ul class="facts">
+    <li><span class="k">暴露途径</span><span class="v">夜间 OAST 端到端检查由稳定通过转为失败，日志显示「登记 0 个探测」——SSRF / 盲 XXE / 盲命令注入三路通道一个都没发出。</span></li>
+    <li><span class="k">直接原因</span><span class="v">粗筛 <span class="mono">_looks_like_xml_target()</span> 用子串找 <span class="mono">".xml"</span>，无扩展名的 <span class="mono">/xml</span> 路径不命中，函数即刻 <span class="mono">return []</span>。</span></li>
+    <li><span class="k">为何延迟暴露</span><span class="v">重写于当日 18:30 落库，夜间任务 11:07 触发，次日那次跑的仍是旧实现——<b>CI 绿不代表团建的是新代码</b>。</span></li>
+    <li><span class="k">波及面</span><span class="v"><span class="mono">POST /xml</span>、<span class="mono">/api/xml?op=1</span>、无扩展名的 <span class="mono">/soap/*</span>：这些目标上只做通用检查，带外类漏洞静默漏报。</span></li>
+  </ul>
+
+  <div class="flow">
+    <svg viewBox="0 0 640 88" role="img" aria-label="修复前后探测链路对比">
+      <defs>
+        <marker id="ar" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+          <path d="M0,0 L7,3.5 L0,7 z" fill="#9aa3b2"/>
+        </marker>
+        <marker id="ar2" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+          <path d="M0,0 L7,3.5 L0,7 z" fill="#1b2a3f"/>
+        </marker>
+      </defs>
+      <text x="0" y="8" font-size="9.5" fill="#a8321c" font-family="Microsoft YaHei" font-weight="700">修复前 · v12.6.9</text>
+      <rect x="0" y="14" width="112" height="22" rx="2.5" fill="#fff" stroke="#c8d0dc"/>
+      <text x="56" y="29" font-size="9.5" text-anchor="middle" fill="#3c4658" font-family="Cascadia Mono, monospace">POST /xml</text>
+      <line x1="112" y1="25" x2="140" y2="25" stroke="#9aa3b2" stroke-width="1.1" marker-end="url(#ar)"/>
+      <rect x="142" y="14" width="170" height="22" rx="2.5" fill="#fdf7f5" stroke="#e0b3a6"/>
+      <text x="227" y="29" font-size="9" text-anchor="middle" fill="#a8321c" font-family="Microsoft YaHei">粗筛：只认「.xml」</text>
+      <line x1="312" y1="25" x2="340" y2="25" stroke="#c0a49c" stroke-width="1.1" stroke-dasharray="3 2"/>
+      <rect x="342" y="14" width="72" height="22" rx="2.5" fill="#fff" stroke="#c8d0dc"/>
+      <text x="378" y="29" font-size="9" text-anchor="middle" fill="#8d939e" font-family="Microsoft YaHei">未命中</text>
+      <text x="424" y="30" font-size="11" fill="#a8321c" font-family="Microsoft YaHei" font-weight="700">✕</text>
+      <rect x="440" y="14" width="200" height="22" rx="2.5" fill="#f7f8fa" stroke="#dfe4ea" stroke-dasharray="3 2"/>
+      <text x="540" y="29" font-size="9" text-anchor="middle" fill="#9aa3b2" font-family="Microsoft YaHei">带外通道未登记（0）</text>
+
+      <line x1="0" y1="44" x2="640" y2="44" stroke="#e9edf3" stroke-width="1"/>
+
+      <text x="0" y="56" font-size="9.5" fill="#1f7a4c" font-family="Microsoft YaHei" font-weight="700">修复后 · v12.6.10</text>
+      <rect x="0" y="62" width="112" height="22" rx="2.5" fill="#fff" stroke="#c8d0dc"/>
+      <text x="56" y="77" font-size="9.5" text-anchor="middle" fill="#3c4658" font-family="Cascadia Mono, monospace">POST /xml</text>
+      <line x1="112" y1="73" x2="140" y2="73" stroke="#9aa3b2" stroke-width="1.1" marker-end="url(#ar)"/>
+      <rect x="142" y="62" width="170" height="22" rx="2.5" fill="#f2f8f4" stroke="#a9cdb8"/>
+      <text x="227" y="77" font-size="9" text-anchor="middle" fill="#1f7a4c" font-family="Microsoft YaHei">粗筛：路径分段 + 请求体</text>
+      <line x1="312" y1="73" x2="340" y2="73" stroke="#1b2a3f" stroke-width="1.3" marker-end="url(#ar2)"/>
+      <rect x="342" y="62" width="72" height="22" rx="2.5" fill="#fff" stroke="#c8d0dc"/>
+      <text x="378" y="77" font-size="9" text-anchor="middle" fill="#16324f" font-family="Microsoft YaHei">命中</text>
+      <text x="424" y="78" font-size="11" fill="#1f7a4c" font-family="Microsoft YaHei" font-weight="700">✓</text>
+      <rect x="440" y="62" width="200" height="22" rx="2.5" fill="#f2f8f4" stroke="#a9cdb8"/>
+      <text x="540" y="77" font-size="9" text-anchor="middle" fill="#1f7a4c" font-family="Microsoft YaHei">带外通道 3/3 全部发出</text>
+    </svg>
+  </div>
+</section>
+
+<section>
+  <h2><span class="n">02</span>修法<span class="en">FIX</span></h2>
+  <table>
+    <thead><tr><th style="width:24mm">判定项</th><th style="width:58mm">修改前</th><th>修改后</th></tr></thead>
+    <tbody>
+      <tr>
+        <td class="item">无扩展名路径</td>
+        <td class="before">子串找 <span class="chg">".xml"</span>，<span class="chg">/xml</span> 不命中</td>
+        <td class="after">路径分段正则 <span class="chg">(?:^|[/?&amp;=_.-])xml(?:[/?&amp;=_.-]|$)</span>：<span class="chg">/xml</span>、<span class="chg">/xml/</span>、<span class="chg">/api/xml?op=1</span> 均命中</td>
+      </tr>
+      <tr>
+        <td class="item">请求体形态</td>
+        <td class="before">不判断</td>
+        <td class="after">正文以 <span class="chg">&lt;?xml</span> 或 <span class="chg">&lt;</span> 开头即命中（POST 最常见形态）</td>
+      </tr>
+      <tr>
+        <td class="item">原有命中项</td>
+        <td class="before"><span class="chg">.xml / soap / wsdl / rss / atom / import</span></td>
+        <td class="after">全部保留，行为不变</td>
+      </tr>
+      <tr>
+        <td class="item">防误判</td>
+        <td class="before">子串匹配把 <span class="chg">/xmlhttprequest.js</span> 当 XML</td>
+        <td class="after">分段匹配排除 <span class="chg">/xmlhttprequest.js</span>、<span class="chg">/xhtml</span> 与静态资源</td>
+      </tr>
+    </tbody>
+  </table>
+  <p class="note">改动集中在 <span class="chg">app/services/legacy_probes.py</span>（+22 / −2 行）：新增常量 <span class="chg">_XML_PATH_SEGMENT_RE</span>、重写 <span class="chg">_looks_like_xml_target()</span>。取舍原则写进注释——<b>漏判代价是整类接口永远不被探测，比多打几个探针严重得多</b>。</p>
+</section>
+
+<section>
+  <h2><span class="n">03</span>验证<span class="en">VERIFICATION</span></h2>
+  <div class="checks">
+    <div class="chk"><span class="m">✓</span><span><b>粗筛正反例</b>：7 条应命中 / 4 条不应命中，新增用例钉住边界</span></div>
+    <div class="chk"><span class="m">✓</span><span><b>带外端到端 3/3</b>：SSRF / 盲 XXE / 盲命令注入，修复前为 0</span></div>
+    <div class="chk"><span class="m">✓</span><span><b>后端全量</b> 1696 passed / 4 skipped；<b>前端</b> 137 passed</span></div>
+    <div class="chk"><span class="m">✓</span><span><b>CI / 发布</b>：48548093881 / 48548093945 全绿</span></div>
+    <div class="chk"><span class="m">✓</span><span><b>夜间任务</b> 48553598263 全绿（跑在修复后 commit 上）</span></div>
+    <div class="chk"><span class="m">✓</span><span><b>安装版实机</b>：exe 资源版本、sidecar、首页均显示 12.6.10</span></div>
+  </div>
+</section>
+
+<section>
+  <h2><span class="n">04</span>升级影响<span class="en">IMPACT</span></h2>
+  <div class="impact">
+    <div class="card">
+      <h3>行为变化</h3>
+      <p>仅「像 XML 的目标」多发少量 XML 探针；非 XML 目标判定与以往一致，扫描耗时可视为不变。</p>
+    </div>
+    <div class="card">
+      <h3>兼容性</h3>
+      <p>无接口签名、数据库 schema、配置项与依赖变更；前端产物哈希未变，可直接覆盖安装。</p>
+    </div>
+    <div class="card warn">
+      <h3>漏报判定需知</h3>
+      <p>12.6.3–12.6.9 期间对 XML 目标出具的「未发现带外漏洞」结论<b>不成立</b>，建议复扫。</p>
+    </div>
+    <div class="card">
+      <h3>回滚方式</h3>
+      <p>回退到 v12.6.9 安装包即可，无数据变更；但不建议，会重新引入本次漏检。</p>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="left">
+    Vuln Sentinel v12.6.10 变更说明 · 2026-12-10<br/>
+    变更文件 11 个：逻辑 1（legacy_probes.py）· 测试 1 · 版本号 6 处 · 静态产物 1 · 文档 2
+  </div>
+  <div class="sha">
+    安装包 50,510,920 B<br/>
+    SHA256 <span class="mono">DB055B56…0D2748A8</span>
+  </div>
+</footer>
+
+</body>
+</html>
