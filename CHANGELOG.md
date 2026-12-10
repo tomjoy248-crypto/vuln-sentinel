@@ -30,7 +30,12 @@ XML 探针；但它只认 `.xml` 这个**字面量**，于是：
 ### 验收
 
 - 后端 `1696 passed / 4 skipped`，前端 `137 passed`
-- `scripts/oast_e2e_check.py` 3/3 通过
+- `scripts/oast_e2e_check.py` 3/3 通过；手动触发夜间任务（48553598263）**全绿**，
+  OAST 作业在 CI 上同样从「登记 0 个探测」恢复为 3/3
+- CI 48548093881、发布 48548093945 通过；安装包 50,510,920 B，
+  SHA256 `DB055B56310B96BC6691319FC50AA65F607787957DFAE5564AD925CC0D2748A8`
+- 本机静默安装：`vuln-sentinel-desktop.exe` 资源版本 12.6.10、sidecar `/api/version`
+  回 `12.6.10`，首页显示「Version 12.6.10」，无空白区或错位
 - `test_version_consistency.py` 11 项通过，六处版本号与 `static/index.html` 一致
 
 ## [12.6.9] - 2026-12-10
