@@ -106,6 +106,34 @@ export function formatDate(iso) {
   }
 }
 
+// 积分流水里的 action 是后端给的程序化标识（scan:standard / refund ...），
+// 直接渲染会让用户看到一串英文。这里统一翻成中文，未知动作原样透出。
+const USAGE_ACTION_LABELS = {
+  recharge: '充值',
+  refund: '退款',
+  verify_fix: '修复验证',
+  apply_fix_and_rescan: '应用修复并复测',
+};
+const SCAN_DEPTH_LABELS = { quick: '快速扫描', standard: '标准扫描', deep: '深度扫描' };
+// 这些动作在库里存的是正数，但语义是「扣掉」，展示成负数才不会误导
+const DEBIT_ACTION_RE = /^(scan:|batch_scan:|verify_fix$|apply_fix_and_rescan$)/;
+
+export function usageActionLabel(action) {
+  if (!action) return '额度变动';
+  if (USAGE_ACTION_LABELS[action]) return USAGE_ACTION_LABELS[action];
+  if (action.indexOf('scan:') === 0) {
+    const depth = action.slice(5);
+    return SCAN_DEPTH_LABELS[depth] || ('扫描（' + depth + '）');
+  }
+  if (action.indexOf('batch_scan:') === 0) return '批量扫描 ' + action.slice(11);
+  return action;
+}
+
+export function usageSignedAmount(log) {
+  const raw = Number(log && log.amount) || 0;
+  return DEBIT_ACTION_RE.test((log && log.action) || '') ? -Math.abs(raw) : Math.abs(raw);
+}
+
 export function cssEscape(s) {
   if (window.CSS && window.CSS.escape) return window.CSS.escape(s);
   return String(s).replace(/[^a-zA-Z0-9_-]/g, function(c) { return '\\' + c; });

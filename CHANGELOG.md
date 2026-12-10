@@ -1,5 +1,55 @@
 # 更新日志
 
+## [12.6.9] - 2026-12-10
+
+### 修复 - 积分明细把「扣费」显示成绿色 `+1`
+
+`usage_logs.amount` 一律存正数，个人页按 `amount > 0 → 绿色 +N` 渲染，于是「标准扫描」
+扣掉 1 分在明细里显示成 **+1，还是绿色的**——看上去像到账，实际是支出。
+
+现在方向由动作决定：`scan:` / `batch_scan:` / `verify_fix` / `apply_fix_and_rescan`
+一律取负走 danger 色，`recharge` / `refund` 保持正数。**数据层不动**，历史流水也立刻
+显示正确符号，不需要迁移。
+
+动作名也不再裸奔英文：新增 `usageActionLabel()`，`scan:standard` → 「标准扫描」、
+`refund` → 「退款」、`verify_fix` → 「修复验证」、`apply_fix_and_rescan` →
+「应用修复并复测」、`batch_scan:host` → 「批量扫描 host」；未知动作原样透出，不吞信息。
+
+### 修复 - 扫描超时/异常的退款被记成「充值」
+
+两个退款分支都调 `add_credits()`，而它的 `action` 写死 `recharge`，于是用户看到的
+是「充值 +1」，运营对账时也分不清这 1 分是用户买的还是系统退的。
+
+- 新增 `refund_credits()`，`action` 固定 `refund`，`note` 保留 `scan_refund_timeout:` /
+  `scan_refund_error:` 前缀，便于按前缀对账；
+- `add_credits()` 增加 `action` 参数，默认仍为 `recharge`，既有调用不受影响；
+- 顺手修掉异常分支里的 `except Exception as re:` —— 这个变量名把 stdlib 的 `re` 模块
+  遮住了，同函数里后续只要用一次正则就会 `AttributeError`。
+
+### 测试 - 修掉一条「靠真实网络 + 假设本身就是错的」用例
+
+`test_scan_consumes_credits` 原来断言「扫描无论成功失败都扣费」，但产品在**超时**时会
+全额退款（`asyncio.TimeoutError` 分支），余额自然回到原值，于是全量跑时偶发
+`assert 10 == 10` 失败。**产品行为是对的，断言是错的**——超时不收费本来就是该有的设计。
+
+改法是把网络层与插件层打桩（`fetch_headers` / `get_ssl_info` / `check_sensitive_paths` /
+`analyze_security` / `run_plugin_scan`），只验证端点自己的计费链路：
+合规 → `has_credits` → `deduct_credits` → 落流水，并断言流水里出现 `scan:standard`。
+
+- 耗时 **80s → 0.3s**；
+- 过程中还查清了一件事：标准档真实扫描里 `form_injection` 单段要 **54s**
+  （`offline=True` 也拦不住它，因为它走的是独立的表单注入通道），
+  `plugin_detection` 16s、`cross_validation` 10s——这才是那条约用跑 90s 的根因。
+
+新增 `test_refund_credits_keeps_balance_and_marks_refund`：扣 1 → 退 1，余额回原值，
+流水动作为 `refund`、`note` 可追溯，并显式断言**不会**写成 `recharge`。
+
+### 验收
+
+- 后端 `1695 passed / 4 skipped`，前端 `137 passed`（新增 `utils` 6 例：
+  动作中文映射 3 例 + 符号判定 3 例）
+- `test_version_consistency.py` 11 项通过，六处版本号与 `static/index.html` 一致
+
 ## [12.6.8] - 2026-12-10
 
 ### 新增 - 前后端契约审计，把「12.6.7 那两个坑」变成可复跑的静态检查
@@ -23,6 +73,13 @@
 自建的桶不是响应字段；`grouped.findings`（统计汇总是字典）与扫描结果的 `findings`（列表）
 不同端点，只报 INFO 不报 HIGH。首轮跑出来 16 条 HIGH，收紧后为 0。
 
+另有**注释必须整段剥掉**：工具第一次「报 0 条」之后，我在 `api.js` 写了句注释说明删掉的
+旧路径是 `/api/ai-status`，下一轮复扫立刻报了一条假 HIGH——注释里出现路径字面量，前面又有
+`apiPost(`，就被当成了真实请求。现在 `strip_js_comments()` / `strip_py_comments()` 把注释
+替成等长空白（保留换行，行号与偏移不变）后再做全部匹配。实测剥注释前后调用点差异：被排除的
+只有那两条注释，真实请求一个没少（144 个）。这条规则本身也是经验：**凡是「靠文本匹配」的工具，
+都得先解决注释**。
+
 顺带修两处：脚本 `str(f.relative_to(ROOT))` 遇到仓库外的路径直接抛 `ValueError`，
 改为降级返回原路径；前端调用的键原本只从「后面还跟一个点」的写法里抽，`d.waf` 这种取法
 抽不到，放宽为任意属性访问后再由接收者白名单挡噪声。
@@ -36,9 +93,10 @@
 
 ### 新增测试
 
-`tests/test_contract_audit.py` 36 例：路径规整（尾斜杠=动态段、`${}` 插值）、
+`tests/test_contract_audit.py` 42 例：路径规整（尾斜杠=动态段、`${}` 插值）、
 `path_matches` 正反例（含 12.6.7 与 12.6.8 两个真实 bug 的路径对）、调用点识别
-（fetch/apiGet 算、示例文案不算）、形状判定、三类检查的正反例，以及两条端到端（`main([])` 返回 0、
+（fetch/apiGet 算、示例文案不算）、注释剥离（等长、行号不变、`'http://'` 里的 `//` 不是注释、
+注释里的路径不进调用集）、形状判定、三类检查的正反例，以及两条端到端（`main([])` 返回 0、
 JSON 落盘含 routes/calls/issues）。
 
 写这批测试时踩到一个坑值得记下：临时 js 写成 `tests/_tmp.js` 时，脚本会跳过 `tests`
@@ -46,8 +104,8 @@ JSON 落盘含 routes/calls/issues）。
 
 ### 验收
 
-- 后端 `1688 passed / 4 skipped`（12.6.7 为 1652，新增 36 例），前端 `131 passed`
-- `dev_contract_audit.py` 全站复扫：165 条路由 / 145 个调用点，0 个 HIGH，1 个 INFO（`findings` 跨端点同名）
+- 后端 `1694 passed / 4 skipped`（12.6.7 为 1652，新增 42 例），前端 `131 passed`
+- `dev_contract_audit.py` 全站复扫：165 条路由 / 144 个调用点，0 个 HIGH，1 个 INFO（`findings` 跨端点同名）
 
 ### 发布
 

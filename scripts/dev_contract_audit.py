@@ -74,6 +74,83 @@ def rel_to_root(path: Path) -> str:
         return str(path)
 
 
+def strip_js_comments(text: str) -> str:
+    """把 js 注释替换成等长空白（保留换行），让匹配不会命中注释里的代码片段。
+
+    不这样做的话，注释里写一句「原来调的是 '/api/x'」就会被当成真实请求：
+    12.6.8 在 api.js 里写注释说明删掉的旧路径，审计立刻报了一条假 HIGH。
+    等长替换是为了偏移量和行号保持可用。
+    """
+    out = list(text)
+    i, n = 0, len(text)
+    quote = ""
+    while i < n:
+        ch = text[i]
+        if quote:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+            i += 1
+            continue
+        if ch in "'\"`":
+            quote = ch
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            j = text.find("\n", i)
+            j = n if j == -1 else j
+            for k in range(i, j):
+                out[k] = " "
+            i = j
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            j = text.find("*/", i + 2)
+            j = n if j == -1 else j + 2
+            for k in range(i, j):
+                if out[k] != "\n":
+                    out[k] = " "
+            i = j
+            continue
+        i += 1
+    return "".join(out)
+
+
+def strip_py_comments(text: str) -> str:
+    """同上，处理 Python 的 # 注释；字符串里的 # 不算注释。"""
+    out = list(text)
+    quote = ""
+    i, n = 0, len(text)
+    line_has_code = True
+    while i < n:
+        ch = text[i]
+        if quote:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+            i += 1
+            continue
+        if ch in "'\"":
+            quote = ch
+            i += 1
+            continue
+        if ch == "\n":
+            i += 1
+            continue
+        if ch == "#":
+            j = text.find("\n", i)
+            j = n if j == -1 else j
+            for k in range(i, j):
+                out[k] = " "
+            i = j
+            continue
+        i += 1
+    return "".join(out)
+
+
 # ---------------------------------------------------------------- 后端路由
 
 
@@ -110,6 +187,7 @@ def collect_routes() -> List[Route]:
             text = f.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+        text = strip_py_comments(text)
         for m in ROUTE_RE.finditer(text):
             method, path = m.group(1).upper(), m.group(2)
             line = text.count("\n", 0, m.start()) + 1
@@ -182,6 +260,7 @@ def collect_calls() -> List[Call]:
             text = f.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+        text = strip_js_comments(text)
         for m in CALL_RE.finditer(text):
             if not _is_real_call(text, m.start()):
                 continue
@@ -307,6 +386,7 @@ def collect_backend_shapes() -> Dict[str, List[FieldShape]]:
             text = f.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+        text = strip_py_comments(text)
         rel = rel_to_root(f)
         # 端点分界: 用于把「同端点内自相矛盾」和「不同端点同名不同义」分开
         marks = [(m.start(), m.group(2)) for m in ROUTE_RE.finditer(text)]
@@ -375,6 +455,7 @@ def collect_frontend_field_use() -> List[FrontUse]:
             text = f.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+        text = strip_js_comments(text)
         rel = rel_to_root(f)
 
         def hit(rx: re.Pattern, key: str) -> Optional[int]:

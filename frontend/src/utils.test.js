@@ -22,9 +22,54 @@ import {
   renderPagination,
   renderEvidence,
   copyToClipboard,
+  usageActionLabel,
+  usageSignedAmount,
   EVIDENCE_LABELS,
   EVIDENCE_ORDER,
 } from './utils.js';
+
+describe('usageActionLabel', () => {
+  it('translates known billing actions', () => {
+    expect(usageActionLabel('recharge')).toBe('充值');
+    expect(usageActionLabel('refund')).toBe('退款');
+    expect(usageActionLabel('verify_fix')).toBe('修复验证');
+    expect(usageActionLabel('apply_fix_and_rescan')).toBe('应用修复并复测');
+  });
+
+  it('expands scan depth actions', () => {
+    expect(usageActionLabel('scan:standard')).toBe('标准扫描');
+    expect(usageActionLabel('scan:deep')).toBe('深度扫描');
+    expect(usageActionLabel('scan:quick')).toBe('快速扫描');
+    expect(usageActionLabel('batch_scan:example.com')).toBe('批量扫描 example.com');
+  });
+
+  it('falls back without losing information', () => {
+    expect(usageActionLabel('')).toBe('额度变动');
+    expect(usageActionLabel(null)).toBe('额度变动');
+    expect(usageActionLabel('scan:experimental')).toBe('扫描（experimental）');
+    expect(usageActionLabel('unknown_action')).toBe('unknown_action');
+  });
+});
+
+describe('usageSignedAmount', () => {
+  it('turns debit actions negative', () => {
+    // 库里扣费存的是正数，展示成负数才不会出现「扣 1 分显示绿色 +1」
+    expect(usageSignedAmount({ action: 'scan:standard', amount: 1 })).toBe(-1);
+    expect(usageSignedAmount({ action: 'scan:deep', amount: 3 })).toBe(-3);
+    expect(usageSignedAmount({ action: 'verify_fix', amount: 1 })).toBe(-1);
+    expect(usageSignedAmount({ action: 'batch_scan:a.com', amount: 1 })).toBe(-1);
+  });
+
+  it('keeps credit actions positive', () => {
+    expect(usageSignedAmount({ action: 'recharge', amount: 10 })).toBe(10);
+    expect(usageSignedAmount({ action: 'refund', amount: 1 })).toBe(1);
+  });
+
+  it('tolerates missing amount', () => {
+    expect(usageSignedAmount({ action: 'recharge' })).toBe(0);
+    expect(usageSignedAmount(null)).toBe(0);
+  });
+});
 
 describe('escapeHtml', () => {
   it('escapes <, > and &', () => {

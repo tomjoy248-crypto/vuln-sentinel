@@ -50,7 +50,9 @@ import {
   formatDate,
   isPaymentRequired,
   paymentRequiredMessage,
-  renderPagination
+  renderPagination,
+  usageActionLabel,
+  usageSignedAmount
 } from '../utils.js';
 
 import { showToast } from '../components/Toast.js';
@@ -323,12 +325,13 @@ function renderUsageList(logs) {
   }
   let html = '<div style="display:flex;flex-direction:column;gap:8px">';
   logs.forEach(function(log) {
-    let amount = log.amount || 0;
+    // 库里的 amount 一律是正数，扣费动作要自己转成负数，否则「扣 1 分」会显示成绿色 +1
+    let amount = usageSignedAmount(log);
     let amountClass = amount < 0 ? 'var(--danger)' : 'var(--success)';
     let amountText = (amount > 0 ? '+' : '') + amount;
     html += '<div style="display:flex;align-items:center;justify-content:space-between;padding:10px;background:var(--bg);border:1px solid var(--border);border-radius:2px">';
     html += '<div>';
-    html += '<div style="font-size:13px;font-weight:600">' + escapeHtml(log.action || '额度变动') + '</div>';
+    html += '<div style="font-size:13px;font-weight:600">' + escapeHtml(usageActionLabel(log.action)) + '</div>';
     html += '<div style="font-size:11px;color:var(--text-secondary);margin-top:2px">' + formatDate(log.created_at) + '</div>';
     html += '</div>';
     html += '<div style="text-align:right">';

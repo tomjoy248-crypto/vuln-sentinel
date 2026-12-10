@@ -239,6 +239,52 @@ class TestFrontendFieldUse:
         assert any(u.key == "waf" and u.mode == "string" for u in uses)
 
 
+class TestCommentStripping:
+    """注释里提到路径是常事（说明「原来调的是 xx」），不该被当成真实请求。
+
+    12.6.8 自己就踩了：在 api.js 写注释解释删掉的旧路径，审计立刻报了一条假 HIGH。
+    """
+
+    def test_strip_preserves_length_and_lines(self):
+        text = "a('/api/x')\n// '/api/y'\n/* '/api/z' */\nb();\n"
+        out = audit.strip_js_comments(text)
+        assert len(out) == len(text)
+        assert out.count("\n") == text.count("\n")
+
+    def test_line_comment_removed(self):
+        text = "apiPost('/api/ai-advisor', {});\n// 旧写法调的是 '/api/ai-status'\n"
+        out = audit.strip_js_comments(text)
+        assert "/api/ai-advisor" in out
+        assert "/api/ai-status" not in out
+
+    def test_block_comment_removed(self):
+        text = "/* /api/legacy */\nfetch('/api/real');\n"
+        out = audit.strip_js_comments(text)
+        assert "/api/legacy" not in out
+        assert "/api/real" in out
+
+    def test_slashes_in_string_kept(self):
+        # 'http://x' 里的 // 不是注释，不能把后面整行吃掉
+        text = "const u = 'http://example.com/a'; apiGet('/api/real');\n"
+        out = audit.strip_js_comments(text)
+        assert "example.com/a" in out
+        assert "/api/real" in out
+
+    def test_python_hash_comment_removed(self):
+        text = 'x = {"waf": []}\n# 旧的： "waf": "cloudflare"\ny = 1\n'
+        out = audit.strip_py_comments(text)
+        assert '"waf": []' in out
+        assert 'cloudflare' not in out
+
+    def test_commented_call_not_collected(self, tmp_path, monkeypatch, capsys):
+        (tmp_path / "a.js").write_text(
+            "// 旧路径是 '/api/ai-status'\napiGet('/api/ai/status');\n", encoding="utf-8"
+        )
+        monkeypatch.setattr(audit, "FRONTEND", tmp_path)
+        calls = audit.collect_calls()
+        assert [c.path for c in calls] == ["/api/ai/status"]
+
+
 class TestEndToEnd:
     def test_main_returns_zero_without_strict(self, capsys):
         assert audit.main([]) == 0

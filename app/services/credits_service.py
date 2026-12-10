@@ -103,8 +103,14 @@ def deduct_credits(
         conn.close()
 
 
-def add_credits(user_id: int, amount: int, note: str = "") -> int:
-    """为用户充值积分，返回充值后的余额。"""
+def add_credits(
+    user_id: int, amount: int, note: str = "", action: str = "recharge"
+) -> int:
+    """为用户增加积分，返回增加后的余额。
+
+    ``action`` 默认 ``recharge``（真实充值）；退款等非充值场景要显式传 ``refund``，
+    否则积分明细里会和用户自己买的额度混在一起，看不出是「退回」还是「到账」。
+    """
     conn = get_db()
     try:
         row = conn.execute(
@@ -117,12 +123,21 @@ def add_credits(user_id: int, amount: int, note: str = "") -> int:
             """INSERT INTO usage_logs
                (user_id, action, amount, balance_after, scan_id, note, created_at)
                VALUES (?,?,?,?,?,?,?)""",
-            (user_id, "recharge", amount, new_balance, None, note, _now()),
+            (user_id, action, amount, new_balance, None, note, _now()),
         )
         conn.commit()
         return new_balance
     finally:
         conn.close()
+
+
+def refund_credits(user_id: int, amount: int, note: str = "") -> int:
+    """退还积分（扫描超时/失败），返回退还后的余额。
+
+    与充值的区别只在 usage_logs.action：退款写 ``refund``，便于前端和运营区分
+    「额度退回」与「用户充值」，也方便按 note 前缀做对账。
+    """
+    return add_credits(user_id, amount, note=note, action="refund")
 
 
 def get_usage_logs(

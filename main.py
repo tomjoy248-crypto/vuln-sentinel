@@ -9600,7 +9600,7 @@ async def api_scan(
             _scan_progress.pop(scan_token, None)
         # 扫描超时退还积分
         try:
-            credits_service.add_credits(
+            credits_service.refund_credits(
                 user_id, scan_cost, note=f"scan_refund_timeout:{scan_depth_label}"
             )
             logger.info(
@@ -9715,7 +9715,7 @@ async def api_scan(
             logger.warning("Failed to clean scan progress after error: %s", e)
         # 扫描异常退还积分
         try:
-            credits_service.add_credits(
+            credits_service.refund_credits(
                 user_id, scan_cost, note=f"scan_refund_error:{scan_depth_label}"
             )
             logger.info(
@@ -9724,8 +9724,8 @@ async def api_scan(
                 user_id,
                 url,
             )
-        except Exception as re:
-            logger.warning("Credits refund (error) failed: %s", re)
+        except Exception as refund_err:
+            logger.warning("Credits refund (error) failed: %s", refund_err)
         return JSONResponse(
             content=jsonable(
                 ScanResponse(
