@@ -110,6 +110,19 @@ export function authHeaders() {
   return headers;
 }
 
+// token 过期时上层要刷新登录态 UI（隐藏「已登录」面板）。这里只留一个钩子，
+// 避免 api.js 反过来依赖 main.js 的 updateAuthUI。
+let AUTH_EXPIRED_HANDLER = null;
+
+export function setAuthExpiredHandler(fn) {
+  AUTH_EXPIRED_HANDLER = typeof fn === 'function' ? fn : null;
+}
+
+function notifyAuthExpired() {
+  if (!AUTH_EXPIRED_HANDLER) return;
+  try { AUTH_EXPIRED_HANDLER(); } catch (e) {}
+}
+
 export async function authFetch(url, options = {}) {
   options.headers = Object.assign({}, authHeaders(), options.headers || {});
   const skipAuthExpiry = !!options.skipAuthExpiry;
@@ -152,6 +165,7 @@ export async function authFetch(url, options = {}) {
         if (resp.status === 401 && !skipAuthExpiry) {
           removeToken();
           try { localStorage.removeItem('vs_username'); } catch (e) {}
+          notifyAuthExpired();
           const authErr = new Error('登录状态已过期，请重新登录后再继续使用扫描功能');
           // 登录过期是终态，重试只会把用户多晾 25 秒
           authErr.noRetry = true;
@@ -228,11 +242,9 @@ export function publicConfig() { return apiGet('/api/config'); }
 export function register(body) { return apiPost('/api/register', body); }
 export function login(body) { return apiPost('/api/login', body); }
 export function resetPassword(body) { return apiPost('/api/reset-password', body); }
-export function requestPasswordReset(body) { return apiPost('/api/auth/password-reset/request', body); }
 export function confirmPasswordReset(body) { return apiPost('/api/auth/password-reset/confirm', body); }
 export function resendVerification() { return apiPost('/api/auth/resend-verification', {}); }
 export function verifyEmailToken(body) { return apiPost('/api/auth/verify-email', body); }
-export function me() { return apiGet('/api/me'); }
 export function credits() { return apiGet('/api/me/credits'); }
 export function usage(limit = 20, offset = 0) {
   return apiGet('/api/usage?limit=' + encodeURIComponent(limit) + '&offset=' + encodeURIComponent(offset));
@@ -242,20 +254,11 @@ export function usage(limit = 20, offset = 0) {
 export function scan(body) { return apiPost('/api/scan', body); }
 export function history(limit = 50) { return apiGet('/api/history?limit=' + limit); }
 export function deleteHistory() { return apiDelete('/api/history'); }
-export function saveRequestHistory(body) { return apiPost('/api/request-history', body); }
-export function listRequestHistory(limit = 50, offset = 0) { return apiGet('/api/request-history?limit=' + limit + '&offset=' + offset); }
-export function replayRequestHistory(id) { return apiPost('/api/request-history/' + encodeURIComponent(id) + '/replay', {}); }
 export function listScanTasks(status = '') { return apiGet('/api/scan/tasks' + (status ? '?status=' + encodeURIComponent(status) : '')); }
 export function pauseScanTask(id) { return apiPost('/api/scan/tasks/' + encodeURIComponent(id) + '/pause', {}); }
 export function resumeScanTask(id) { return apiPost('/api/scan/tasks/' + encodeURIComponent(id) + '/resume', {}); }
 export function cancelScanTask(id) { return apiPost('/api/scan/tasks/' + encodeURIComponent(id) + '/cancel', {}); }
 export function retryScanTask(id) { return apiPost('/api/scan/tasks/' + encodeURIComponent(id) + '/retry', {}); }
-// Read-only comparison of two explicitly authorized account contexts.
-export function authorizationDiff(body) { return apiPost('/api/authorization-diff', body); }
-export function importAuthContext(body) { return apiPost('/api/auth-context/import', body); }
-export function authorizationDiffBatch(body) { return apiPost('/api/authorization-diff/batch', body); }
-// Offline business-flow evidence analysis; this never replays state changes.
-export function analyzeBusinessFlow(body) { return apiPost('/api/business-flow/analyze', body); }
 export function trend(url, limit = 30) {
   let q = '/api/trend?limit=' + limit;
   if (url) q += '&url=' + encodeURIComponent(url);
@@ -291,6 +294,7 @@ export function loadAlerts(page = 1, limit = 20, unreadOnly = false) {
   return apiGet('/api/alerts?page=' + page + '&limit=' + limit + '&unread_only=' + unreadOnly);
 }
 export function markAlertRead(id) { return apiPost('/api/alerts/' + id + '/read', {}); }
+export function unreadAlertCount() { return apiGet('/api/alerts/unread-count'); }
 
 // AI Advisor
 // 注意：AI 状态查询统一走 main.js 里的 authFetch('/api/ai/status')。
@@ -345,9 +349,6 @@ export async function adminUpdateUser(userId, body) {
   });
   return parseJsonResponse(resp);
 }
-export function adminSetup(setupToken) {
-  return apiPost('/api/admin/setup', { setup_token: setupToken });
-}
 
 // SRC 报告导出 / 验证复现 / 反馈
 export function exportSRCReport(body) {
@@ -363,16 +364,10 @@ export function listFindingFeedback(scanId) {
   return apiGet('/api/finding/feedback?scan_id=' + encodeURIComponent(scanId));
 }
 
-// Team
-export function team() { return apiGet('/api/team'); }
-export function createTeam() { return apiPost('/api/team/create', {}); }
-export function joinTeam(body) { return apiPost('/api/team/join', body); }
-
 // Billing
 export function billingPlans() { return apiGet('/api/billing/plans'); }
 export function createOrder(body) { return apiPost('/api/billing/order', body); }
 export function getOrderStatus(transactionId) { return apiGet('/api/billing/order/' + encodeURIComponent(transactionId)); }
-export function purchasePlan(body) { return apiPost('/api/billing/purchase', body); }
 export function recharges(limit = 50, offset = 0) {
   return apiGet('/api/billing/recharges?limit=' + encodeURIComponent(limit) + '&offset=' + encodeURIComponent(offset));
 }

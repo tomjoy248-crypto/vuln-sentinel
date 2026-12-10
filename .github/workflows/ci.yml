@@ -42,6 +42,10 @@ jobs:
       - name: Security baseline check
         run: python scripts/security_baseline_check.py
 
+      - name: Frontend/backend contract audit
+        # 同端点两套实现（本地 authFetch 与 api.js 并存等）不允许再新增
+        run: python scripts/dev_contract_audit.py --fail-on MEDIUM
+
       - name: Dependency vulnerability scan
         run: |
           pip install pip-audit

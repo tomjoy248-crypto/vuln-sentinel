@@ -12,6 +12,7 @@ import JSZip from 'jszip';
 
 import {
   authFetch, apiPost, apiGet, apiDelete, apiPatch, scan, history, trend,
+  deleteHistory, verifyFix as apiVerifyFix,
   exportSRCReport, verifyReproduce, findingFeedback, createTicket,
   isLoggedIn, getToken
 } from '../api.js';
@@ -21,14 +22,12 @@ import { updateUserCredits } from './profile.js';
 import { buildAuditCoverage, countAuditConfidence, isAuditRelevantFinding, selectAuditFindings } from '../audit-workbench.js';
 
 // ===== Proxy functions for main.js globals =====
+// 只保留真正被本模块调用的三个；其余（loadAlerts / loadNotificationSettings /
+// renderAIConfig / showProfileTab / updateAlertBadge）在 home.js 里从未被调用，
+// 且 window 上也没有对应挂载，留着就是一个点了就 TypeError 的坑。
 function navigateTo(...args) { return window.navigateTo(...args); }
 function submitFindingFeedback(...args) { return window.submitFindingFeedback(...args); }
 function copyText(...args) { return window.copyText(...args); }
-function loadAlerts(...args) { return window.loadAlerts(...args); }
-function loadNotificationSettings(...args) { return window.loadNotificationSettings(...args); }
-function renderAIConfig(...args) { return window.renderAIConfig(...args); }
-function showProfileTab(...args) { return window.showProfileTab(...args); }
-function updateAlertBadge(...args) { return window.updateAlertBadge(...args); }
 
 // ===== Module-level state =====
 export let lastScanResult = null;
@@ -408,8 +407,7 @@ function downloadReport(fmt) {
   let scanId = lastScanResult.scan_id;
   // 如果 scan_id 不存在或不是数字，尝试从扫描历史取最新一条
   if (!scanId || isNaN(Number(scanId))) {
-    authFetch('/api/history?limit=1')
-      .then(function(r) { return r.json(); })
+    history(1)
       .then(function(data) {
         let item = ((data.data || data).history || [])[0];
         if (item && item.id) {
@@ -1029,13 +1027,12 @@ async function doPublicDemoFix() {
     } else if (isLoggedIn()) {
       // 调用 /api/scan 把当前扫描报告保存为正式扫描记录
       let url = document.getElementById('public-report-host') ? document.getElementById('public-report-host').value : 'https://example.com';
-      let sr = await authFetch('/api/scan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: url, depth: 'standard', authorized: !!((document.getElementById('auth-check-step1') && document.getElementById('auth-check-step1').checked) || (document.getElementById('auth-check') && document.getElementById('auth-check').checked)) })
+      let sd = await scan({
+        url: url,
+        depth: 'standard',
+        authorized: !!((document.getElementById('auth-check-step1') && document.getElementById('auth-check-step1').checked) || (document.getElementById('auth-check') && document.getElementById('auth-check').checked))
       });
-      if (sr.ok) {
-        let sd = await sr.json();
+      if (sd && sd._status >= 200 && sd._status < 300 && sd.scan_id) {
         window._lastScanId = sd.scan_id;
       }
     }
@@ -1822,22 +1819,8 @@ function startRealScan(url, host, deepScan, authorized) {
     }, 600);
   }, scanTimeoutMs);
 
-  // Try /api/scan
-  authFetch('/api/scan', {
-    method: 'POST',
-    body: JSON.stringify({ url: url, depth: deepScan ? 'deep' : 'standard', authorized: !!authorized })
-  }).then(function(resp) {
-    if (_scanCancelled) return;
-    clearTimeout(timeoutId);
-    // 无论成功还是失败，都解析响应体以保留后端返回的具体错误信息
-    return resp.json().then(function(data) {
-      data._status = resp.status;
-      return data;
-    }).catch(function() {
-      // 响应体非 JSON（如 502 网关错误返回 HTML）
-      throw new Error('服务器返回异常（HTTP ' + resp.status + '），请稍后重试');
-    });
-  }).then(function(data) {
+  scan({ url: url, depth: deepScan ? 'deep' : 'standard', authorized: !!authorized })
+    .then(function(data) {
     if (_scanCancelled) return;
     clearTimeout(timeoutId);
     if (isPaymentRequired(data)) {
@@ -3514,7 +3497,7 @@ function scanRedirectTarget() {
 function shareResult() {
   if (!lastScanResult || !lastScanResult.scan_id) { showToast('当前结果暂不支持分享'); return; }
   // 优先使用后端返回的 share_id（如果 ScanResponse 里带了）
-  authFetch('/api/history?limit=1').then(function(r){return r.json();}).then(function(data){
+  history(1).then(function(data){
     let item = ((data.data || data).history || [])[0];
     if (!item || !item.share_id) { showToast('分享链接生成失败'); return; }
     let url = window.location.origin + '/api/share/' + item.share_id;
@@ -3948,24 +3931,17 @@ async function downloadAllFixes() {
   showToast('修复配置包已下载');
 }
 
-// ----- verifyFix -----
-function verifyFix() {
+// ----- 验证修复效果 -----
+// 调用的是 api.js 的 verifyFix；本地这份是按钮入口（onclick / window 引用），
+// 所以换个名字，避免与 api 层同名后「改哪份」再次分不清。
+function runVerifyFix() {
   if (!lastScanResult) { showToast('请先完成扫描'); return; }
   let url = lastScanResult.url;
   if (!url) { showToast('无法获取扫描 URL'); return; }
   let btn = document.getElementById('verify-fix-btn');
   if (btn) { btn.disabled = true; btn.textContent = '验证中...'; }
   showToast('正在重新扫描验证修复效果...');
-  authFetch('/api/verify-fix', {
-    method: 'POST',
-    body: JSON.stringify({ url: url })
-  }).then(function(resp) {
-    if (resp.status === 402) {
-      return resp.json().then(function(data) { data._status = 402; return data; });
-    }
-    if (!resp.ok) throw new Error('接口返回 ' + resp.status);
-    return resp.json();
-  }).then(function(data) {
+  apiVerifyFix({ url: url }).then(function(data) {
     if (btn) { btn.disabled = false; btn.textContent = '验证修复效果'; }
     if (isPaymentRequired(data)) {
       showToast(paymentRequiredMessage(data), 'error');
@@ -4019,7 +3995,7 @@ function saveScanHistory(data) {
 // ----- clearScanHistory -----
 function clearScanHistory() {
   if (!confirm("确定要清空所有扫描历史吗？此操作不可恢复。")) return;
-  authFetch('/api/history', { method: 'DELETE' })
+  deleteHistory()
     .then(function(r) { return r.json(); })
     .then(function(data) {
       showToast('已清空 ' + (data.deleted || 0) + ' 条扫描历史');
@@ -4077,7 +4053,7 @@ function updateHistoryCompareUI() {
 // ----- doHistoryCompare -----
 function doHistoryCompare() {
   if (_history对比Selected.length !== 2) { showToast('请选择 2 条记录'); return; }
-  authFetch('/api/history?limit=50').then(function(r){return r.json();}).then(function(data){
+  history(50).then(function(data){
     let history = (data.data || data).history || [];
     let a = history[_history对比Selected[0]];
     let b = history[_history对比Selected[1]];
@@ -4173,7 +4149,7 @@ function renderScanHistory(page) {
   }
   // 从后端加载历史记录
   list.innerHTML = '<p style="text-align:center;color:var(--text-lighter);padding:20px 0">正在读取扫描历史...</p>';
-  authFetch('/api/history?limit=50').then(function(resp) { return resp.json(); }).then(function(data) {
+  history(50).then(function(data) {
     let history = (data.data || data).history || [];
     if (history.length === 0) {
       list.innerHTML = '<div style="text-align:center;color:var(--text-lighter);padding:30px 0"><div style="font-size:13px">暂无扫描记录</div><div style="font-size:12px;margin-top:6px">点首页「开始体检」试试</div><div style="margin-top:12px"><button class="fixer-btn primary" onclick="navigateTo(\'scan\')">开始体检</button></div></div>';
@@ -4230,7 +4206,7 @@ function renderScanHistory(page) {
 // ----- restoreScanFromHistory -----
 function restoreScanFromHistory(index) {
   // 从后端重新获取历史记录详情
-  authFetch('/api/history?limit=50').then(function(resp) { return resp.json(); }).then(function(data) {
+  history(50).then(function(data) {
     let history = (data.data || data).history || [];
     if (!history[index]) return;
     let h = history[index];
@@ -4252,7 +4228,7 @@ function updateProfileStats() {
     setStatNumber(document.getElementById('stat-fixed-count'), null);
     return;
   }
-  authFetch('/api/history?limit=50').then(function(resp) { return resp.json(); }).then(function(data) {
+  history(50).then(function(data) {
     // 后端统一包了一层 {success, data:{history,stats}, meta}。早前直接读顶层，
     // 结果扫描次数永远是 0、平均分永远是 "-"。
     let payload = (data && data.data) || data || {};
@@ -4319,7 +4295,7 @@ window.toggleHistoryCompareMode = toggleHistoryCompareMode;
 window.onHistorySelect = onHistorySelect;
 window.removeMonitorTarget = removeMonitorTarget;
 window.generateFixFromResult = generateFixFromResult;
-window.verifyFix = verifyFix;
+window.verifyFix = runVerifyFix;
 window.downloadAllFixes = downloadAllFixes;
 window.downloadFixCode = downloadFixCode;
 window.copyFixCodeByLang = copyFixCodeByLang;
@@ -4366,7 +4342,7 @@ window.loadTrendChart = function(days) {
   cutoff.setDate(cutoff.getDate() - days);
   cutoff.setHours(0, 0, 0, 0);
 
-  apiGet('/api/trend?limit=' + days).then(function(data) {
+  trend(null, days).then(function(data) {
     if (!data || !data.success) {
       setTrendRangeVisible(false);
       container.classList.add('is-empty');
@@ -4530,7 +4506,7 @@ export {
   copyFixCodeByLang,
   downloadFixCode,
   downloadAllFixes,
-  verifyFix,
+  runVerifyFix,
   saveScanHistory,
   clearScanHistory,
   toggleHistoryCompareMode,

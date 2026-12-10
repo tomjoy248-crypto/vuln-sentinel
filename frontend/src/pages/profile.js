@@ -1,19 +1,15 @@
 ﻿/** 个人页 / 用户设置 (page-profile) 模块 */
 
 import {
-  authFetch,
-  parseJsonResponse,
-  apiPost,
-  apiGet,
-  apiDelete,
   register,
   login,
   resetPassword,
-  me,
+  confirmPasswordReset,
+  resendVerification,
+  verifyEmailToken,
   credits,
   usage,
-  loadAlerts as apiLoadAlerts,
-  markAlertRead as apiMarkAlertRead,
+  history,
   isLoggedIn,
   getToken,
   setToken,
@@ -54,6 +50,13 @@ import {
   usageActionLabel,
   usageSignedAmount
 } from '../utils.js';
+
+import {
+  loadAlerts,
+  markAlertRead,
+  markAllAlertsRead,
+  updateAlertBadge
+} from '../components/AlertPanel.js';
 
 import { showToast } from '../components/Toast.js';
 
@@ -158,10 +161,7 @@ function doResetPassword() {
   if (errEl) errEl.textContent = '';
   if (!pw1 || pw1.length < 6) { if (errEl) errEl.textContent = '新密码至少 6 个字符'; return; }
   if (pw1 !== pw2) { if (errEl) errEl.textContent = '两次密码不一致'; return; }
-  authFetch('/api/reset-password', {
-    method: 'POST',
-    body: JSON.stringify({ new_password: pw1 })
-  }).then(parseJsonResponse).then(function(data) {
+  resetPassword({ new_password: pw1 }).then(function(data) {
     if (data.success) {
       showToast('密码已修改，请用新密码登录');
       doLogout();
@@ -183,11 +183,7 @@ function doLogin() {
   if (errEl) errEl.textContent = '';
   if (!username || !password) { if (errEl) errEl.textContent = '请输入用户名和密码'; return; }
 
-  authFetch('/api/login', {
-    skipAuthExpiry: true,
-    method: 'POST',
-    body: JSON.stringify({ username: username, password: password })
-  }).then(parseJsonResponse).then(function(data) {
+  login({ username: username, password: password }).then(function(data) {
     let token = data.token || (data.data && data.data.token);
     let resolvedUsername = data.username || (data.data && data.data.username) || username;
     if (token) {
@@ -231,11 +227,7 @@ function doRegister() {
   if (email) { payload.email = email; }
   if (phone) { payload.phone = phone; }
 
-  authFetch('/api/register', {
-    skipAuthExpiry: true,
-    method: 'POST',
-    body: JSON.stringify(payload)
-  }).then(parseJsonResponse).then(function(data) {
+  register(payload).then(function(data) {
     let token = data.token || (data.data && data.data.token);
     let resolvedUsername = data.username || (data.data && data.data.username) || username;
     if (token) {
@@ -351,7 +343,7 @@ function updateProfileStats() {
     safeSetText('stat-fixed-count', '0');
     return;
   }
-  authFetch('/api/history?limit=50').then(function(resp) { return resp.json(); }).then(function(data) {
+  history(50).then(function(data) {
     // 后端统一包了一层 {success, data:{history,stats}, meta}，早前直接读顶层，
     // 结果扫描次数永远 0、平均分永远 "-"。
     let payload = (data && data.data) || data || {};
@@ -655,91 +647,7 @@ function renderAIConfig() {
 }
 
 // ========== Notification / 告警 Functions ==========
-function loadAlerts(page) {
-  page = page || 1;
-  let listEl = document.getElementById('alerts-list');
-  if (!listEl) return;
-  listEl.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-secondary)">正在读取告警...</div>';
-  fetch('/api/alerts?limit=20&unread_only=false', { headers: authHeaders() })
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-      let alerts = data.alerts || [];
-      if (alerts.length === 0) {
-        listEl.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-secondary)">暂无告警记录</div>';
-        document.getElementById('alerts-pagination').style.display = 'none';
-        return;
-      }
-      let html = '';
-      alerts.forEach(function(a) {
-        let isRead = a.is_read ? true : false;
-        let badge = '';
-        if (a.alert_type === 'high_risk_found' || a.alert_type === 'monitor_down') badge = '<span style="background:var(--danger);color:#fff;font-size:11px;padding:2px 6px;border-radius:2px;margin-left:6px">高危</span>';
-        else if (a.alert_type === 'score_drop') badge = '<span style="background:var(--warning);color:#fff;font-size:11px;padding:2px 6px;border-radius:2px;margin-left:6px">评分下降</span>';
-        else if (a.alert_type === 'scan_complete') badge = '<span style="background:var(--success);color:#fff;font-size:11px;padding:2px 6px;border-radius:2px;margin-left:6px">完成</span>';
-        html += '<div class="menu-item" style="margin-bottom:8px;opacity:' + (isRead ? '0.7' : '1') + '">';
-        html += '<div style="flex:1">';
-        html += '<div style="font-weight:600;font-size:14px">' + escapeHtml(a.title || a.message || '告警') + badge + '</div>';
-        html += '<div style="font-size:12px;color:var(--text-secondary);margin-top:4px">' + escapeHtml(a.created_at || '') + '</div>';
-        html += '<div style="font-size:13px;color:var(--text);margin-top:4px">' + escapeHtml(a.message || '') + '</div>';
-        html += '</div>';
-        if (!isRead) {
-          html += '<button class="fixer-btn secondary" style="height:32px;padding:0 12px;font-size:12px;margin-left:8px;white-space:nowrap" onclick="markAlertRead(' + a.id + ', event)">标记已读</button>';
-        }
-        html += '</div>';
-      });
-      listEl.innerHTML = html;
-      document.getElementById('alerts-pagination').style.display = 'none';
-      updateAlertBadge();
-    })
-    .catch(function(e) {
-      listEl.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-secondary)">加载失败</div>';
-    });
-}
-
-function markAlertRead(alertId, ev) {
-  if (ev) ev.stopPropagation();
-  fetch('/api/alerts/' + alertId + '/read', { method: 'POST', headers: authHeaders() })
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-      if (data.success) { loadAlerts(); updateAlertBadge(); }
-    });
-}
-
-function markAllAlertsRead() {
-  fetch('/api/alerts?limit=100', { headers: authHeaders() })
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-      let alerts = data.alerts || [];
-      let unread = alerts.filter(function(a) { return !a.is_read; });
-      if (unread.length === 0) { showToast('没有未读告警'); return; }
-      let done = 0;
-      unread.forEach(function(a) {
-        fetch('/api/alerts/' + a.id + '/read', { method: 'POST', headers: authHeaders() })
-          .then(function() { done++; if (done >= unread.length) { loadAlerts(); updateAlertBadge(); showToast('已全部标记为已读'); } });
-      });
-    });
-}
-
-function updateAlertBadge() {
-  if (!isLoggedIn()) {
-    let badge = document.getElementById('nav-alert-badge');
-    if (badge) badge.style.display = 'none';
-    return;
-  }
-  fetch('/api/alerts/unread-count', { headers: authHeaders() })
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-      let badge = document.getElementById('nav-alert-badge');
-      if (!badge) return;
-      let count = data.unread_count || 0;
-      if (count > 0) {
-        badge.textContent = count > 99 ? '99+' : count;
-        badge.style.display = 'inline-block';
-      } else {
-        badge.style.display = 'none';
-      }
-    });
-}
+// 渲染与已读操作在 components/AlertPanel.js，设置弹层与个人页共用一份。
 
 function loadNotificationSettings() {
   fetch('/api/me/notifications', { headers: authHeaders() })
@@ -848,7 +756,7 @@ if (typeof window !== 'undefined') {
     if (!token) { showToast('请输入重置 令牌'); return; }
     if (!newPassword || newPassword.length < 6) { showToast('新密码至少 6 个字符'); return; }
     if (newPassword !== confirmPassword) { showToast('两次密码不一致'); return; }
-    apiPost('/api/auth/password-reset/confirm', { token: token, new_password: newPassword }).then(function(data) {
+    confirmPasswordReset({ token: token, new_password: newPassword }).then(function(data) {
       if (data && data.success) {
         showToast('密码重置成功，请重新登录');
         toggleAuthForm('login');
@@ -866,7 +774,7 @@ if (typeof window !== 'undefined') {
     let tokenEl = document.getElementById('verify-email-token');
     let token = tokenEl ? tokenEl.value.trim() : '';
     if (!token) { showToast('请输入邮箱验证 令牌'); return; }
-    apiPost('/api/auth/verify-email', { token: token }).then(function(data) {
+    verifyEmailToken({ token: token }).then(function(data) {
       if (data && data.success) {
         showToast('邮箱验证成功');
       } else {

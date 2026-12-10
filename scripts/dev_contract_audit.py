@@ -8,7 +8,7 @@
     python scripts/dev_contract_audit.py --only dangling,polymorphic
     python scripts/dev_contract_audit.py --strict        # 有 HIGH 级问题时退出码 1
 
-三类检查（都来自真实踩过的坑）:
+四类检查（都来自真实踩过的坑）:
 
 1. dangling —— 前端调用了一个后端不存在的路径。
    12.6.7 前 `public-演示-scan` 被中文污染后前端仍在调用，线上直接 404 且样本报告卡在「扫描中」。
@@ -19,6 +19,13 @@
 3. polymorphic —— 同一个字段名在前后端有互相矛盾的类型假设。
    12.6.7 的 `waf` 在三条分支里分别是 str / list / None，前端按数组用 `.map()` 直接抛
    `waf.map is not a function`，整页白屏。
+
+4. duplicate —— 同一个端点在前端有两套实现。
+   api.js 是后来抽出来的统一封装，但页面里的老代码没搬完：main.js 一整套本地
+   getToken / authHeaders / authFetch 与 api.js 并存，且行为不同（本地版没有多 base
+   候选和连接重试预算）。两边都改得动的时候没人知道该改哪份，这就是缺陷的温床。
+   三类：导出无 import（死封装）/ 本地 function 与导出同名（同名两套）/ 已 import
+   却仍直连同端点（绕过封装）。
 
 定位原则: 只报「静态可证」的确定性问题，不做模糊猜测；证据给到文件:行号，方便立刻核对。
 """
@@ -227,6 +234,28 @@ def _is_real_call(text: str, start: int) -> bool:
     return True
 
 
+def _extend_tail(text: str, end: int) -> str:
+    """把 `'/api/x/' + id + '/verify'` 的后半截补回来。
+
+    只按第一个字面量取路径会把 /api/fix-tickets/ 当成完整路径，于是
+    「已 import getTicket() 却直连同一端点」这类比对会误判成同一个端点
+    （getTicket 是 GET /api/fix-tickets/{id}，实际请求是 .../verify）。
+    变量处补一个 *，最多再吞三段，避免跨行吃到无关代码。
+    """
+    tail = ""
+    pos = end
+    for _ in range(3):
+        m = re.match(
+            r"\s*\+\s*(?:([A-Za-z_$][\w$.]*)\s*\+\s*)?[\"'`]([^\"'`\n]*)[\"'`]",
+            text[pos:],
+        )
+        if not m:
+            break
+        tail += ("*" if m.group(1) else "") + m.group(2)
+        pos += m.end()
+    return tail
+
+
 def normalize_frontend_call(raw: str) -> str:
     """把前端拼接表达式规整成可比较的路径模式。"""
     p = raw
@@ -264,7 +293,7 @@ def collect_calls() -> List[Call]:
         for m in CALL_RE.finditer(text):
             if not _is_real_call(text, m.start()):
                 continue
-            raw = m.group(1)
+            raw = m.group(1) + _extend_tail(text, m.end())
             line = text.count("\n", 0, m.start()) + 1
             calls.append(
                 Call(normalize_frontend_call(raw), rel_to_root(f), line, raw)
@@ -496,6 +525,198 @@ def collect_frontend_field_use() -> List[FrontUse]:
     return uses
 
 
+# ---------------------------------------------------------------- 重复实现
+
+
+API_FILE = FRONTEND / "api.js"
+
+EXPORT_FN_RE = re.compile(r"export\s+(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(")
+# import 可能跨行、可能整段换行，所以用 re.S 并取第一个 } 到引号之间的部分
+IMPORT_API_RE = re.compile(
+    r"import\s*\{([^}]*)\}\s*from\s*[\"'][^\"'\n]*?api(?:\.js)?[\"']", re.S
+)
+LOCAL_FN_RE = re.compile(
+    r"(?:^|\n)[ \t]*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\("
+)
+
+
+@dataclass
+class ApiExport:
+    name: str
+    path: str     # 归一后的端点路径；函数体里取不到字面量时为空
+    line: int
+
+
+# 已确认合理的同名：不同层各有一份，不是「同一套实现写了两遍」。
+# key = (函数名, 仓库相对路径)，值 = 为什么这不是重复。
+# 只接受「页面按钮入口 / store 包装 / 共享 UI 组件」这三类——它们的名字被
+# onclick 或 window 挂载钉死，改名会打断 HTML 里的调用。能力实现本身必须只剩一份。
+DUP_ALLOWED: Dict[Tuple[str, str], str] = {
+    ("deleteAsset", "frontend/src/pages/assets.js"):
+        "页面按钮入口（window.deleteAsset 被 onclick 引用），内部走 api.js deleteAsset",
+    ("deleteTicket", "frontend/src/pages/tickets.js"):
+        "页面入口（confirm+toast+reload），转 services/ticketService.deleteTicket",
+    ("deleteTicket", "frontend/src/services/ticketService.js"):
+        "store 层包装：调 api.js deleteTicket 后同步本地工单列表",
+    ("exportTicket", "frontend/src/services/ticketService.js"):
+        "store 层包装：补默认格式后转 api.js exportTicket",
+    ("loadAlerts", "frontend/src/components/AlertPanel.js"):
+        "共享 UI 渲染函数；api.js 同名函数是纯数据获取",
+    ("markAlertRead", "frontend/src/components/AlertPanel.js"):
+        "UI 事件入口（onclick 引用），内部调 api.js markAlertRead",
+}
+
+# 本次运行命中的白名单条数，render 时一并说明，避免豁免变成隐形
+ALLOWED_HITS: List[str] = []
+
+
+def _allow_key(name: str, rel: str) -> Tuple[str, str]:
+    return (name, rel.replace("\\", "/"))
+
+
+def collect_api_exports() -> List[ApiExport]:
+    """列出 api.js 的每个导出函数，以及它打的那个端点。
+
+    函数体范围用「下一个 export 的位置」切，不解析语法树；api.js 的导出都是
+    顶层声明，这个切法足够，且不会因为嵌套函数而串味。
+    """
+    if not API_FILE.exists():
+        return []
+    text = strip_js_comments(API_FILE.read_text(encoding="utf-8", errors="replace"))
+    marks = [(m.start(), m.group(1)) for m in EXPORT_FN_RE.finditer(text)]
+    out: List[ApiExport] = []
+    for idx, (pos, name) in enumerate(marks):
+        end = marks[idx + 1][0] if idx + 1 < len(marks) else len(text)
+        body = text[pos:end]
+        m = re.search(r"[\"'`](/api/[^\"'`\n]*)[\"'`]", body)
+        path = normalize_frontend_call(m.group(1)) if m else ""
+        out.append(ApiExport(name, path, text.count("\n", 0, pos) + 1))
+    return out
+
+
+def _parse_import_names(raw: str) -> List[Tuple[str, str]]:
+    """`a, b as c` -> [(a, a), (b, c)]"""
+    pairs: List[Tuple[str, str]] = []
+    for part in raw.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if " as " in part:
+            src, alias = [x.strip() for x in part.split(" as ", 1)]
+        else:
+            src = alias = part
+        if src:
+            pairs.append((src, alias))
+    return pairs
+
+
+def check_duplicates() -> List[Issue]:
+    """同一个端点在前端出现两套实现。
+
+    级别都不给 HIGH: 这三类不会让线上直接报错，但会让人改错文件。
+    定为 MEDIUM/INFO 是为了让 --strict 仍能进 CI，同时报告里看得见。
+    """
+    exports = collect_api_exports()
+    by_name: Dict[str, ApiExport] = {e.name: e for e in exports}
+    by_path: Dict[str, List[str]] = {}
+    for e in exports:
+        if e.path:
+            by_path.setdefault(e.path, []).append(e.name)
+
+    all_files = list(iter_files(FRONTEND, (".js",)))
+    source_files = [f for f in all_files if ".test." not in f.name and f != API_FILE]
+
+    # 第一遍: 只看「有没有被引用」, 连测试文件也算引用方
+    # （setConnectBudget 只被 api.test.js 用, 那不算死封装）
+    imported_any: Set[str] = set()
+    for f in all_files:
+        if f == API_FILE:
+            continue
+        try:
+            code = strip_js_comments(f.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+        for m in IMPORT_API_RE.finditer(code):
+            imported_any.update(src for src, _ in _parse_import_names(m.group(1)))
+
+    issues: List[Issue] = []
+    for f in source_files:
+        try:
+            code = strip_js_comments(f.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+        rel = rel_to_root(f)
+
+        pairs: List[Tuple[str, str]] = []
+        for m in IMPORT_API_RE.finditer(code):
+            pairs.extend(_parse_import_names(m.group(1)))
+        aliases = {p[1] for p in pairs}
+        sources = {p[0] for p in pairs}
+
+        # 同名两套实现: 页面自己又写了一份和 api.js 导出同名的函数
+        for m in LOCAL_FN_RE.finditer(code):
+            name = m.group(1)
+            if name not in by_name:
+                continue
+            line = code.count("\n", 0, m.start()) + 1
+            key = _allow_key(name, rel)
+            if key in DUP_ALLOWED:
+                ALLOWED_HITS.append(f"{name} @ {key[1]} — {DUP_ALLOWED[key]}")
+                continue
+            exp = by_name[name]
+            note = f"{rel}:{line} 本地 function {name}()"
+            if name in aliases:
+                note += "，且同文件还 import 了同名导出（真遮蔽）"
+            issues.append(
+                Issue(
+                    "duplicate",
+                    "MEDIUM",
+                    f"前端有两套 {name}(): {rel}",
+                    "同一个能力两个实现，改一处不会生效，排查时先要判断走的哪份",
+                    [
+                        note,
+                        f"api.js:{exp.line} {name}() -> {exp.path or '(无固定路径)'}",
+                    ],
+                )
+            )
+
+        # 绕过封装: 已经 import 了该封装, 却仍在别处直连同一个端点
+        for m in CALL_RE.finditer(code):
+            if not _is_real_call(code, m.start()):
+                continue
+            raw = m.group(1) + _extend_tail(code, m.end())
+            path = normalize_frontend_call(raw)
+            hits = [n for n in by_path.get(path, []) if n in sources]
+            if not hits:
+                continue
+            line = code.count("\n", 0, m.start()) + 1
+            issues.append(
+                Issue(
+                    "duplicate",
+                    "INFO",
+                    f"已 import {hits[0]}() 却仍直连 {path}: {rel}",
+                    "两套写法并存；封装里的重试/鉴权/提示不会作用到直连的那处",
+                    [f"{rel}:{line} raw={raw}"],
+                )
+            )
+
+    # 死封装: 没有任何文件(含测试) import 它
+    for e in exports:
+        if e.name in imported_any:
+            continue
+        issues.append(
+            Issue(
+                "duplicate",
+                "MEDIUM",
+                f"api.js 导出 {e.name}() 没有任何调用方",
+                "死封装：留着会让人以为这个能力已在用；按「无人调用即删除」处理",
+                [f"api.js:{e.line} {e.name}() -> {e.path or '(无固定路径)'}"],
+            )
+        )
+
+    return issues
+
+
 # ---------------------------------------------------------------- 检查逻辑
 
 
@@ -629,6 +850,8 @@ def render(issues: List[Issue], route_n: int, call_n: int) -> None:
     print(f"后端路由 {route_n} 条 / 前端调用点 {call_n} 个")
     if not issues:
         print("\n未发现确定性问题。")
+        if ALLOWED_HITS:
+            print(f"（另有 {len(ALLOWED_HITS)} 处同名实现按白名单豁免，见 --show-allow）")
         return
     issues = sorted(issues, key=lambda i: (LEVEL_ORDER.get(i.level, 9), i.kind, i.title))
     counts: Dict[str, int] = {}
@@ -640,6 +863,8 @@ def render(issues: List[Issue], route_n: int, call_n: int) -> None:
         print(f"  {i.detail}")
         for w in i.where:
             print(f"  · {w}")
+    if ALLOWED_HITS:
+        print(f"\n（另有 {len(ALLOWED_HITS)} 处同名实现按白名单豁免，见 --show-allow）")
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -647,13 +872,23 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--json", help="把结果写到 JSON 文件")
     ap.add_argument(
         "--only",
-        default="dangling,polymorphic,polluted",
+        default="dangling,polymorphic,polluted,duplicate",
         help="只跑指定检查, 逗号分隔",
     )
     ap.add_argument("--strict", action="store_true", help="存在 HIGH 问题时退出码 1")
+    ap.add_argument(
+        "--show-allow", action="store_true", help="列出按白名单豁免的同名实现及理由"
+    )
+    ap.add_argument(
+        "--fail-on",
+        choices=["HIGH", "MEDIUM", "INFO"],
+        default="HIGH",
+        help="达到该级别即退出码 1（--strict 等价于 --fail-on HIGH）",
+    )
     args = ap.parse_args(argv)
 
     wanted = {x.strip() for x in args.only.split(",") if x.strip()}
+    ALLOWED_HITS.clear()
     routes, calls = collect_routes(), collect_calls()
 
     issues: List[Issue] = []
@@ -663,8 +898,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         issues += check_dangling(routes, calls)
     if "polymorphic" in wanted:
         issues += check_polymorphic(collect_backend_shapes(), collect_frontend_field_use())
+    if "duplicate" in wanted:
+        issues += check_duplicates()
 
     render(issues, len(routes), len(calls))
+
+    if args.show_allow and ALLOWED_HITS:
+        print("\n白名单豁免明细：")
+        for h in ALLOWED_HITS:
+            print(f"  · {h}")
 
     if args.json:
         Path(args.json).write_text(
@@ -681,7 +923,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         )
         print(f"\nJSON 已写入 {args.json}")
 
-    if args.strict and any(i.level == "HIGH" for i in issues):
+    threshold = LEVEL_ORDER["HIGH" if args.strict else args.fail_on]
+    if any(LEVEL_ORDER.get(i.level, 9) <= threshold for i in issues):
         return 1
     return 0
 

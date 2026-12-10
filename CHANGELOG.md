@@ -1,5 +1,71 @@
 # 更新日志
 
+## [12.6.11] - 2026-12-10
+
+### 重构 - 同一个端点在前端只留一套实现
+
+`api.js` 是后来抽出来的统一封装，但页面里的老代码一直没搬完，于是同一个能力在不同
+文件里各有一份。这类问题不会立刻报错，代价是「改哪一份」越来越难判断——本次就翻出
+两个正在生效的故障：
+
+- `profile.js` 的「重新发送验证邮件」按钮（`window.doResendVerification`）调用
+  `resendVerification()`，而该文件既没 import 它也没本地定义，**点了就是
+  `ReferenceError`**；`api.js` 里恰好有一个同名的死封装，两边一接就修好了。
+- `pages/assets.js` 的资产增删改早就改成了 api.js 封装，但页面里的 `onclick` 调的是
+  `window.deleteAsset` / `window.editAsset`，指向 `main.js` 里那份逐字相同的旧实现。
+  也就是说改 `assets.js` 不生效。
+
+处置分三类，不是「见重名就删」：
+
+- **删死封装**（14 个）：`adminSetup`、`analyzeBusinessFlow`、`authorizationDiff`、
+  `authorizationDiffBatch`、`importAuthContext`、`listRequestHistory`、
+  `requestPasswordReset`、`saveRequestHistory`、`replayRequestHistory`、`purchasePlan`、
+  `team`、`createTeam`、`joinTeam`、`me`。它们在后端都有路由，但前端没有任何入口，
+  留着只会让人以为「这个能力已经在用」。
+- **统一到 api.js**（真重复）：`main.js` 里整套本地
+  `getToken/setToken/removeToken/isLoggedIn/getUsername/authHeaders/authFetch` 删掉，
+  改为 import api.js 的同一份。两份的差异不是风格问题——本地版没有多 base 候选、
+  没有 25 秒连接重试预算、没有 HTML 响应识别，桌面端 sidecar 冷启动时会直接报
+  「网络请求失败」。
+  401 的行为差别用钩子补回：api.js 新增 `setAuthExpiredHandler()`，`main.js` 注册一个
+  `updateAuthUI()`，过期时仍会刷新登录态面板。
+  告警面板（`loadAlerts/markAlertRead/markAllAlertsRead/updateAlertBadge`）在 `main.js`
+  与 `profile.js` 里逐字相同，收进 `components/AlertPanel.js`，两边共用。
+- **保留但登记**（6 处）：页面按钮入口（`deleteAsset`、`deleteTicket`）与 store 层包装
+  （`ticketService.deleteTicket/exportTicket`）、共享 UI 组件（`AlertPanel.loadAlerts/
+  markAlertRead`）。它们的名字被 `onclick` 或 `window` 挂载钉死，改名会打断 HTML；
+  能力实现本身只有一份，所以写进白名单并注明理由。
+
+### 工具 - 契约审计新增 `duplicate` 检查
+
+`scripts/dev_contract_audit.py` 从三类扩到四类，新增：
+
+- 死封装：api.js 导出但没有任何文件（含测试）import；
+- 同名两套：页面里又声明了一份与导出同名的函数；
+- 绕过封装：已经 import 了某封装，却仍在别处直连同一端点。
+
+同时修了比对精度：`'/api/fix-tickets/' + id + '/verify'` 原先只按第一个字面量取路径，
+被当成 `/api/fix-tickets/*`，与 `GET /api/fix-tickets/{id}` 误判成同一端点，报出假的
+「绕过封装」。现在会补上尾部拼接（变量处记 `*`）。
+
+级别只到 MEDIUM/INFO——这三类不会让线上直接报错，给 HIGH 会让 `--strict` 在 CI 里
+误挡发布。新增 `--fail-on MEDIUM` 与 `--show-allow`，CI 的 `Python Lint & Tests`
+作业增加一步 `python scripts/dev_contract_audit.py --fail-on MEDIUM`。
+
+`tests/test_contract_audit.py` 从 42 例扩到 58 例，新增用例锁住：死封装判定（测试文件
+import 算引用，`setConnectBudget` 只被测试用）、多行 import 与 `as` 别名、同名判定的
+两种写法（真遮蔽 / 别名包装）、绕过封装的注释不误报、尾部拼接的四条边界，以及
+**白名单条目必须仍对应真实函数**（防止豁免变成永久静音）。
+
+### 验收
+
+- 契约审计：后端 165 条路由 / 前端 92 个调用点，0 个 MEDIUM 以上问题，1 个 INFO
+  （`findings` 跨端点同名不同义，历史遗留、非本轮引入），白名单豁免 6 处可 `--show-allow` 查
+- 后端 `1712 passed / 4 skipped`，前端 `137 passed`（`npm run build` 通过）
+- 浏览器冒烟：`vite preview` + 本机 Chrome，依次切到 home/scan/assets/profile/tickets/
+  billing/result/lab/surface/wb/evolution/fixer 共 12 个页面，**0 个 JS 异常**
+  （仅剩预览服务器对 `/api/*` 回 500、未登录接口回 401 两类环境噪音）
+
 ## [12.6.10] - 2026-12-10
 
 ### 修复 - `POST /xml` 这类接口整类漏检，盲 XXE 永远报不出来

@@ -13,25 +13,14 @@ import { showToast } from '../components/Toast.js';
 
 import {
   authFetch,
-  apiGet,
-  apiPost,
-  apiPatch,
-  apiDelete,
   listAssets,
   createAsset,
   updateAsset,
-  deleteAsset as apiDeleteAsset
+  deleteAsset as apiDeleteAsset,
+  isLoggedIn
 } from '../api.js';
 
 // ===== Internal helpers (originally in main.js) =====
-
-function getToken() {
-  try { return localStorage.getItem('vs_token'); } catch(e) { return null; }
-}
-
-function isLoggedIn() {
-  return !!getToken();
-}
 
 function extractError(data) {
   if (!data) return '未知错误';
@@ -66,7 +55,7 @@ export function loadAssets() {
     }
     return;
   }
-  authFetch('/api/assets').then(function(r) { return r.json(); }).then(function(data) {
+  listAssets().then(function(data) {
     if (data && data.assets) {
       allAssets = data.assets;
       renderAssets(allAssets);
@@ -151,10 +140,7 @@ export function addAsset() {
     return;
   }
   if (errEl) errEl.style.display = 'none';
-  authFetch('/api/assets', {
-    method: 'POST',
-    body: JSON.stringify({ domain: domain, owner: owner, description: description })
-  }).then(function(r) { return r.json(); }).then(function(data) {
+  createAsset({ domain: domain, owner: owner, description: description }).then(function(data) {
     if (data.id || data.asset_id) {
       showToast('资产添加成功', 'success');
       document.getElementById('asset-domain').value = '';
@@ -179,10 +165,9 @@ export function editAsset(assetId) {
   if (newOwner === null) return;
   let newDesc = prompt('修改描述:', asset.description || '');
   if (newDesc === null) return;
-  authFetch('/api/assets/' + assetId, {
-    method: 'PATCH',
-    body: JSON.stringify({ domain: newDomain.trim(), owner: newOwner.trim(), description: newDesc.trim() })
-  }).then(function(r) { return r.json(); }).then(function(data) {
+  updateAsset(assetId, {
+    domain: newDomain.trim(), owner: newOwner.trim(), description: newDesc.trim()
+  }).then(function(data) {
     if (data.id || data.success) {
       showToast('资产更新成功', 'success');
       loadAssets();
@@ -196,12 +181,12 @@ export function editAsset(assetId) {
 
 export function deleteAsset(assetId) {
   if (!confirm('确定要删除此资产吗？')) return;
-  authFetch('/api/assets/' + assetId, { method: 'DELETE' }).then(function(r) {
-    if (r.ok || r.status === 204) {
+  apiDeleteAsset(assetId).then(function(data) {
+    if (data && data._status && data._status < 300) {
       showToast('资产已删除', 'success');
       loadAssets();
     } else {
-      return r.json().then(function(data) { throw new Error(extractError(data) || '删除失败'); });
+      showToast(extractError(data) || '删除失败', 'error');
     }
   }).catch(function(e) {
     showToast('删除失败: ' + e.message, 'error');

@@ -4,13 +4,43 @@ import { isSRCFormat, renderSRCResult, init as initResultPage } from './pages/re
 import { init as initScanPage } from './pages/scan.js';
 import { lastScanResult } from './pages/home.js';
 import { initTicketsPage, loadTickets } from './pages/tickets.js';
-import { addAsset } from './pages/assets.js';
+import {
+  addAsset,
+  loadAssets,
+  renderAssets,
+  editAsset,
+  deleteAsset,
+  scanAsset,
+  createTeam
+} from './pages/assets.js';
 import { updateUserCredits, loadCreditsUsage } from './pages/profile.js';
 import { init as initBillingPage, loadBillingPage } from './pages/billing.js';
 import { init as initWb } from './pages/wb.js';
 import { init as initSurface } from './pages/surface.js';
 import { init as initLab } from './pages/lab.js';
-import { API_BASE, parseJsonResponse, publicConfig, setRole } from './api.js';
+import {
+  API_BASE,
+  parseJsonResponse,
+  publicConfig,
+  setRole,
+  authFetch,
+  authHeaders,
+  getToken,
+  setToken,
+  removeToken,
+  isLoggedIn,
+  getUsername,
+  setAuthExpiredHandler,
+  findingFeedback,
+  listFindingFeedback,
+  aiAdvisor
+} from './api.js';
+import {
+  loadAlerts,
+  markAlertRead,
+  markAllAlertsRead,
+  updateAlertBadge
+} from './components/AlertPanel.js';
 
 let lastFixerResult = null;
 
@@ -324,25 +354,20 @@ function renderPagination(containerId, currentPage, totalPages, onPageChange) {
   container.innerHTML = html;
 }
 
-// ===== Auth & 令牌 with safe localStorage =====
+// ===== Auth & 令牌 =====
+// getToken / setToken / removeToken / isLoggedIn / getUsername / authHeaders / authFetch
+// 全在 api.js，这里只保留一个入口：token 过期时刷新登录态 UI。
 var _authFetchIn退出登录 = false;
-function getToken() { try { return localStorage.getItem('vs_token'); } catch(e) { return null; } }
-function setToken(t) { try { localStorage.setItem('vs_token', t); } catch(e) {} }
-function removeToken() { try { localStorage.removeItem('vs_token'); } catch(e) {} }
-function isLoggedIn() { return !!getToken(); }
-function getUsername() { try { return localStorage.getItem('vs_username') || ''; } catch(e) { return ''; } }
+
+setAuthExpiredHandler(function() {
+  if (typeof updateAuthUI === 'function') updateAuthUI();
+});
 
 // ===== Scan State =====
 
 
 
 // ========== Auth & 令牌 Management ==========
-
-// authFetch: 自动附加 Authorization header 的 fetch 封装
-function authHeaders() {
-  let token = getToken();
-  return token ? { 'Authorization': 'Bearer ' + token } : {};
-}
 
 // 首页 hero 区的版本号：模板里不再写死，改读后端 /api/version。
 // 写死过的后果是界面显示 12.0.1、安装包是 12.3.1，给人「装错了」的错觉。
@@ -365,40 +390,6 @@ function syncHeroVersion(attempt) {
       if (tries < 6) setTimeout(function() { syncHeroVersion(tries + 1); }, 1200);
     });
 }
-
-function authFetch(url, options) {
-  options = options || {};
-  options.headers = options.headers || {};
-  let skipAuthExpiry = !!options.skipAuthExpiry;
-  let token = getToken();
-  if (token) options.headers['Authorization'] = 'Bearer ' + token;
-  if (!options.headers['Content-Type'] && options.body) options.headers['Content-Type'] = 'application/json';
-  // 线上模式：自动补全 base URL（防 file:// 被混用）
-  let fullUrl = (url.indexOf('http') === 0) ? url : (API_BASE + url);
-  return fetch(fullUrl, options).then(function(resp) {
-    if (resp.status === 404 && url.indexOf('/api/') === 0 && url.indexOf('/api/v1/') !== 0) {
-      let fallbackUrl = (url.indexOf('http') === 0) ? url : (API_BASE + '/api/v1' + url.slice('/api'.length));
-      return fetch(fallbackUrl, options);
-    }
-    if (resp.status === 401 && !skipAuthExpiry) {
-      // 温和处理 401：仅清除过期 token 并更新 UI，不强制跳转或弹窗
-      // 避免页面加载时的探测请求导致用户被意外登出
-      removeToken();
-      try { localStorage.removeItem('vs_username'); } catch(e) {}
-      if (typeof updateAuthUI === 'function') updateAuthUI();
-      throw new Error('登录已过期，请重新登录');
-    }
-    return resp;
-  }).catch(function(err) {
-    if (err.message && err.message.indexOf('请求失败') >= 0) {
-      throw new Error('网络请求失败。请确认本地后端是否已启动。');
-    }
-    throw err;
-  });
-}
-
-
-
 
 // ========== Auth UI ==========
 async function loadAuthChallenge() {
@@ -763,23 +754,14 @@ function submitFindingFeedback(btn, findingName, scanId, isFalsePositive) {
   let originalText = btn.innerHTML;
   btn.innerHTML = '提交中...';
 
-  let fetchFn = (typeof authFetch === 'function') ? authFetch : fetch;
-  let url = '/api/finding/feedback';
-  let body = JSON.stringify({
+  findingFeedback({
     scan_id: scanId || 0,
     finding_name: findingName,
     is_false_positive: !!isFalsePositive,
     is_confirmed: !isFalsePositive,
-  });
-  let promise = fetchFn(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: body,
-  });
-  Promise.resolve(promise)
-    .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, d: d }; }); })
+  })
     .then(function(res) {
-      if (res.ok && res.d && res.d.success) {
+      if (res && res.success) {
         // 找到该 finding 详情面板，更新 UI
         let card = btn.closest('.finding-detail');
         if (card) {
@@ -829,7 +811,7 @@ function submitFindingFeedback(btn, findingName, scanId, isFalsePositive) {
       } else {
         btn.disabled = false;
         btn.innerHTML = originalText;
-        showToast('提交失败: ' + ((res.d && (res.d.error || res.d.detail)) || '未知错误'), 'error');
+        showToast('提交失败: ' + ((res && (res.error || res.detail)) || '未知错误'), 'error');
       }
     })
     .catch(function(e) {
@@ -842,9 +824,7 @@ function submitFindingFeedback(btn, findingName, scanId, isFalsePositive) {
 function loadFindingFeedbackForScan(scanId) {
   if (!scanId) return;
   if (!isLoggedIn()) return;
-  let fetchFn = (typeof authFetch === 'function') ? authFetch : fetch;
-  Promise.resolve(fetchFn('/api/finding/feedback?scan_id=' + encodeURIComponent(scanId), { method: 'GET' }))
-    .then(function(r) { return r.json(); })
+  listFindingFeedback(scanId)
     .then(function(d) {
       if (d && d.success && d.feedbacks && d.feedbacks.length) {
         d.feedbacks.forEach(function(fb) {
@@ -867,76 +847,9 @@ function cssEscape(s) {
 }
 
 // ========== Assets ==========
-let allAssets = [];
-
-function loadAssets() {
-  if (!isLoggedIn()) {
-    safeSetHtml('asset-list', '');
-    safeSetDisplay('asset-empty', 'block');
-    let empty = document.getElementById('asset-empty');
-    if (empty) empty.innerHTML = '<div class="ticket-empty-icon"></div><p>请先登录查看资产</p><p class="ticket-empty-hint">登录后管理您的域名资产</p>';
-    return;
-  }
-  authFetch('/api/assets').then(function(r) { return r.json(); }).then(function(data) {
-    if (data && data.assets) {
-      allAssets = data.assets;
-      renderAssets(allAssets);
-    } else {
-      allAssets = [];
-      renderAssets(allAssets);
-    }
-  }).catch(function(e) {
-    showToast('加载资产失败: ' + e.message, 'error');
-    allAssets = [];
-    renderAssets(allAssets);
-  });
-}
-
-function renderAssets(assets) {
-  let list = document.getElementById('asset-list');
-  let empty = document.getElementById('asset-empty');
-  if (!list) return;
-  if (!assets || assets.length === 0) {
-    list.innerHTML = '';
-    if (empty) {
-      empty.style.display = 'block';
-      empty.innerHTML = '<div class="ticket-empty-icon"></div><p>暂无资产</p><p class="ticket-empty-hint">添加您的第一个域名资产，开始安全扫描</p>';
-    }
-    return;
-  }
-  if (empty) empty.style.display = 'none';
-
-  let html = '<div class="asset-table-wrap"><table class="asset-table">';
-  html += '<thead><tr><th>域名</th><th>负责人</th><th>验证状态</th><th>评分</th><th>操作</th></tr></thead><tbody>';
-  assets.forEach(function(a) {
-    let verified = a.verified || false;
-    let badgeClass = verified ? 'verified' : 'pending';
-    let badgeText = verified ? '已验证' : '待人工复核';
-    let score = a.score;
-    let scoreClass = 'high';
-    if (score === null || score === undefined) {
-      score = '-';
-      scoreClass = '';
-    } else if (score < 50) {
-      scoreClass = 'low';
-    } else if (score < 75) {
-      scoreClass = 'medium';
-    }
-    html += '<tr>';
-    html += '<td data-label="域名"><div class="asset-domain">' + escapeHtml(a.domain || '') + '</div><div class="asset-meta">' + escapeHtml(a.description || '') + '</div></td>';
-    html += '<td data-label="负责人">' + escapeHtml(a.owner || '-') + '</td>';
-    html += '<td data-label="验证状态"><span class="asset-badge ' + badgeClass + '">' + badgeText + '</span></td>';
-    html += '<td data-label="评分"><div class="asset-score ' + scoreClass + '">' + score + '</div></td>';
-    html += '<td data-label="操作"><div class="asset-actions">';
-    html += '<button class="asset-btn primary" onclick="scanAsset(' + a.id + ', \'' + escapeAttr(a.domain || '') + '\')">扫描</button>';
-    html += '<button class="asset-btn secondary" onclick="editAsset(' + a.id + ')">编辑</button>';
-    html += '<button class="asset-btn danger" onclick="deleteAsset(' + a.id + ')">删除</button>';
-    html += '</div></td>';
-    html += '</tr>';
-  });
-  html += '</tbody></table></div>';
-  list.innerHTML = html;
-}
+// 资产页的加载/渲染/增删改在 pages/assets.js，那里已走 api.js 封装。
+// 这边原先有一份逐字相同的副本，且 onclick 调的是 window 上的本地版，
+// 导致改 assets.js 不生效。
 
 function loadEvolution() {
   if (!isLoggedIn()) {
@@ -1289,63 +1202,6 @@ function renderAiMarkdown(s) {
   return out.join('');
 }
 
-function createTeam() {
-  let name = document.getElementById('team-name').value.trim();
-  if (!name) { showToast('请输入团队名', 'error'); return; }
-  authFetch('/api/teams', { method: 'POST', body: JSON.stringify({ name: name }) })
-    .then(function(r) { return r.json(); }).then(function(data) {
-      if (data.id || data.team_id) { showToast('团队已创建', 'success'); loadEvolution(); }
-      else { showToast('创建失败: ' + JSON.stringify(data), 'error'); }
-    }).catch(function(e) { showToast('创建失败: ' + e.message, 'error'); });
-}
-
-function editAsset(assetId) {
-  let asset = allAssets.find(function(a) { return a.id === assetId; });
-  if (!asset) return;
-  let newDomain = prompt('修改域名:', asset.domain || '');
-  if (newDomain === null) return;
-  let newOwner = prompt('修改负责人:', asset.owner || '');
-  if (newOwner === null) return;
-  let newDesc = prompt('修改描述:', asset.description || '');
-  if (newDesc === null) return;
-  authFetch('/api/assets/' + assetId, {
-    method: 'PATCH',
-    body: JSON.stringify({ domain: newDomain.trim(), owner: newOwner.trim(), description: newDesc.trim() })
-  }).then(function(r) { return r.json(); }).then(function(data) {
-    if (data.id || data.success) {
-      showToast('资产更新成功', 'success');
-      loadAssets();
-    } else {
-      showToast(extractError(data) || '更新失败', 'error');
-    }
-  }).catch(function(e) {
-    showToast('更新失败: ' + e.message, 'error');
-  });
-}
-
-function deleteAsset(assetId) {
-  if (!confirm('确定要删除此资产吗？')) return;
-  authFetch('/api/assets/' + assetId, { method: 'DELETE' }).then(function(r) {
-    if (r.ok || r.status === 204) {
-      showToast('资产已删除', 'success');
-      loadAssets();
-    } else {
-      return r.json().then(function(data) { throw new Error(extractError(data) || '删除失败'); });
-    }
-  }).catch(function(e) {
-    showToast('删除失败: ' + e.message, 'error');
-  });
-}
-
-function scanAsset(assetId, domain) {
-  if (!domain) return;
-  let url = domain;
-  if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
-  document.getElementById('scan-url').value = url;
-  navigateTo('scan');
-  if (typeof window.startScanDirect === 'function') window.startScanDirect();
-}
-
 // 概览
 
 // 11-S: 安全趋势面板
@@ -1538,18 +1394,14 @@ async function sendAIMessage() {
       body.model = aiCfg.model;
       body.use_llm = aiCfg.use_llm !== false;
     }
-    let r = await authFetch('/api/ai-advisor', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    });
-    let data = await r.json();
+    let data = await aiAdvisor(body);
     if (typing && typing.parentNode) typing.remove();
-    if (r.ok) {
+    if (data._status >= 200 && data._status < 300) {
       appendAIMsg(data.reply || '（无回复）', 'bot');
-    } else if (r.status === 429) {
+    } else if (data._status === 429) {
       appendAIMsg('你问得太快啦，让我歇一会儿～ 1 分钟后再试试吧！', 'bot');
-    } else if (r.status === 401 || r.status === 403) {
+    } else if (data._status === 401 || data._status === 403) {
+      removeToken();
       appendAIMsg('登录状态好像过期了，刷新一下页面重新登录试试？', 'bot');
     } else {
       appendAIMsg('抱歉，我刚才处理出现了问题。你再说一遍刚才的问题好吗？\n\n（错误：' + escapeHtml(extractError(data)) + '）', 'bot');
@@ -2215,91 +2067,7 @@ function toggleAISetting(key) {
 }
 
 // ===== Notification / 告警 Functions =====
-function loadAlerts(page) {
-  page = page || 1;
-  let listEl = document.getElementById('alerts-list');
-  if (!listEl) return;
-  listEl.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-secondary)">正在读取告警...</div>';
-  fetch('/api/alerts?limit=20&unread_only=false', { headers: authHeaders() })
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-      let alerts = data.alerts || [];
-      if (alerts.length === 0) {
-        listEl.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-secondary)">暂无告警记录</div>';
-        document.getElementById('alerts-pagination').style.display = 'none';
-        return;
-      }
-      let html = '';
-      alerts.forEach(function(a) {
-        let isRead = a.is_read ? true : false;
-        let badge = '';
-        if (a.alert_type === 'high_risk_found' || a.alert_type === 'monitor_down') badge = '<span style="background:var(--danger);color:#fff;font-size:11px;padding:2px 6px;border-radius:2px;margin-left:6px">高危</span>';
-        else if (a.alert_type === 'score_drop') badge = '<span style="background:var(--warning);color:#fff;font-size:11px;padding:2px 6px;border-radius:2px;margin-left:6px">评分下降</span>';
-        else if (a.alert_type === 'scan_complete') badge = '<span style="background:var(--success);color:#fff;font-size:11px;padding:2px 6px;border-radius:2px;margin-left:6px">完成</span>';
-        html += '<div class="menu-item" style="margin-bottom:8px;opacity:' + (isRead ? '0.7' : '1') + '">';
-        html += '<div style="flex:1">';
-        html += '<div style="font-weight:600;font-size:14px">' + escapeHtml(a.title || a.message || '告警') + badge + '</div>';
-        html += '<div style="font-size:12px;color:var(--text-secondary);margin-top:4px">' + escapeHtml(a.created_at || '') + '</div>';
-        html += '<div style="font-size:13px;color:var(--text);margin-top:4px">' + escapeHtml(a.message || '') + '</div>';
-        html += '</div>';
-        if (!isRead) {
-          html += '<button class="fixer-btn secondary" style="height:32px;padding:0 12px;font-size:12px;margin-left:8px;white-space:nowrap" onclick="markAlertRead(' + a.id + ', event)">标记已读</button>';
-        }
-        html += '</div>';
-      });
-      listEl.innerHTML = html;
-      document.getElementById('alerts-pagination').style.display = 'none';
-      updateAlertBadge();
-    })
-    .catch(function(e) {
-      listEl.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-secondary)">读取失败</div>';
-    });
-}
-
-function markAlertRead(alertId, ev) {
-  if (ev) ev.stopPropagation();
-  fetch('/api/alerts/' + alertId + '/read', { method: 'POST', headers: authHeaders() })
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-      if (data.success) { loadAlerts(); updateAlertBadge(); }
-    });
-}
-
-function markAllAlertsRead() {
-  fetch('/api/alerts?limit=100', { headers: authHeaders() })
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-      let alerts = data.alerts || [];
-      let unread = alerts.filter(function(a) { return !a.is_read; });
-      if (unread.length === 0) { showToast('没有未读告警'); return; }
-      let done = 0;
-      unread.forEach(function(a) {
-        fetch('/api/alerts/' + a.id + '/read', { method: 'POST', headers: authHeaders() })
-          .then(function() { done++; if (done >= unread.length) { loadAlerts(); updateAlertBadge(); showToast('已全部标记为已读'); } });
-      });
-    });
-}
-
-function updateAlertBadge() {
-  if (!isLoggedIn()) {
-    let badge = document.getElementById('nav-alert-badge');
-    if (badge) badge.style.display = 'none';
-    return;
-  }
-  fetch('/api/alerts/unread-count', { headers: authHeaders() })
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-      let badge = document.getElementById('nav-alert-badge');
-      if (!badge) return;
-      let count = data.unread_count || 0;
-      if (count > 0) {
-        badge.textContent = count > 99 ? '99+' : count;
-        badge.style.display = 'inline-block';
-      } else {
-        badge.style.display = 'none';
-      }
-    });
-}
+// 告警面板的渲染与已读操作在 components/AlertPanel.js，设置弹层与个人页共用一份。
 
 function loadNotificationSettings() {
   fetch('/api/me/notifications', { headers: authHeaders() })
