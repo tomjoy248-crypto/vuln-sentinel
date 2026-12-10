@@ -1,5 +1,38 @@
 # 更新日志
 
+## [12.6.10] - 2026-12-10
+
+### 修复 - `POST /xml` 这类接口整类漏检，盲 XXE 永远报不出来
+
+12.6.3 重写 `detect_xxe` 时加了一道粗筛 `_looks_like_xml_target()`，用来避免到处乱发
+XML 探针；但它只认 `.xml` 这个**字面量**，于是：
+
+- `POST /xml`、`/api/xml`、`/rpc/xml` 这类最常见的 XML 接口**全部被挡在门外**；
+- 粗筛在前面就 `return []`，后面的带外通道连**登记都没登记**（不是「没回连」，
+  而是压根没发探测）；
+- 结果：这类目标上的盲 XXE 永远报 0 条，而界面上看不出任何异常。
+
+发现路径值得记：**夜间 OAST 端到端检查连续两天是绿的，第三天红了**。查日志才发现
+12-09 那次跑的是旧实现（夜间任务 03:07 UTC 触发，`detect_xxe` 重写在 18:30 +0800 才落库），
+今天这次才是新实现第一次被覆盖到。也就是说这个漏检从 12.6.3 起就存在，只是没人跑到。
+
+修法是把粗筛放宽到「路径分段是 xml」：
+
+- 路径分段匹配 `(^|[/?&=_.-])xml([/?&=_.-]|$)`，`/xml`、`/xml/`、`/api/xml?op=1` 都命中；
+- 请求体本身以 `<?xml` 或 `<` 开头也算命中（POST 最常见的形态）；
+- 仍然不认 `/xmlhttprequest.js`、`/xhtml` 这类「名字里带 xml」的静态资源，
+  避免把粗筛放宽成「见谁都发 XML 探针」。
+
+`scripts/oast_e2e_check.py` 现在 **SSRF / 盲 XXE / 盲命令注入 3/3 通过**（修复前
+「登记 0 个探测」）。新增 `test_xml_target_gate_accepts_path_without_extension`
+钉住正反例，含 `/xmlhttprequest.js`、`/xhtml` 两个不该命中的样本。
+
+### 验收
+
+- 后端 `1696 passed / 4 skipped`，前端 `137 passed`
+- `scripts/oast_e2e_check.py` 3/3 通过
+- `test_version_consistency.py` 11 项通过，六处版本号与 `static/index.html` 一致
+
 ## [12.6.9] - 2026-12-10
 
 ### 修复 - 积分明细把「扣费」显示成绿色 `+1`

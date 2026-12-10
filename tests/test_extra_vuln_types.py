@@ -318,6 +318,37 @@ async def test_detect_deserialization_with_cookie_signature(monkeypatch):
     assert any("反序列化" in item["name"] for item in findings)
 
 
+def test_xml_target_gate_accepts_path_without_extension():
+    """XML 场景粗筛不能只认 ``.xml`` 后缀。
+
+    12.6.3 重写 detect_xxe 时，粗筛只匹配 ``.xml`` 字面量，于是 ``POST /xml``
+    这类最常见的 XML 接口整类被挡在门外：带外探测一个都不登记，盲 XXE 永远报不出来。
+    夜间 OAST 端到端检查（scripts/oast_e2e_check.py）就是从这天起开始失败的，
+    直到 12.6.10 才被跑出来——因为前几天的夜间任务跑的还是旧实现。
+    """
+    from app.services.legacy_probes import _looks_like_xml_target as gate
+
+    # 有扩展名 / 明确协议关键字
+    assert gate("https://example.com/data.xml")
+    assert gate("https://example.com/soap/v1")
+    assert gate("https://example.com/import")
+
+    # 没有扩展名但路径本身就是 xml 语义（曾经全被漏掉）
+    assert gate("http://127.0.0.1:5368/xml")
+    assert gate("https://api.example.com/api/xml?op=1")
+    assert gate("https://example.com/xml/")
+
+    # 请求体本身就是一段 XML（POST 最常见的形态）
+    assert gate("https://example.com/endpoint", "<?xml version='1.0'?><user/>")
+    assert gate("https://example.com/endpoint", "<user><name>a</name></user>")
+
+    # 名字里带 xml 的静态资源不能被当成 XML 接口，否则到处乱发 XML 探针
+    assert not gate("https://example.com/xmlhttprequest.js")
+    assert not gate("https://example.com/xhtml")
+    assert not gate("https://example.com/")
+    assert not gate("https://example.com/assets/app.js")
+
+
 @pytest.mark.asyncio
 async def test_detect_xxe_with_xml_probe(monkeypatch):
     """带外部实体的 XML 让服务端读出了本地文件。

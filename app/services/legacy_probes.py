@@ -179,12 +179,30 @@ async def detect_open_redirect(url: str, params: list[str]) -> list[dict]:
 
 
 
+_XML_PATH_SEGMENT_RE = re.compile(r"(?:^|[/?&=_.-])xml(?:[/?&=_.-]|$)")
+
+
 def _looks_like_xml_target(url: str, body: str = "") -> bool:
-    """判断目标是否像 XML/Soap 场景，避免到处乱发 XML 探测。"""
+    """判断目标是否像 XML/Soap 场景，避免到处乱发 XML 探测。
+
+    这里只做「值不值得打一次 XML」的粗筛，所以覆盖要够宽——漏判的代价是整类接口
+    永远不被探测（盲 XXE 也就永远报不出来），比多打几个探针严重得多。
+
+    ``/xml`` 这种没有扩展名的写法必须算命中：12.6.3 重写 ``detect_xxe`` 时只认
+    ``.xml`` 字面量，于是 ``POST /xml`` 这类最常见的 XML 接口全部被挡在门外，
+    夜间 OAST 端到端检查因此「登记 0 个探测」。用路径分段匹配而不是子串匹配，
+    是为了不把 ``/xmlhttprequest.js``、``/xhtml`` 这类误判成 XML 接口。
+    """
     candidate = f"{url}\n{body}".lower()
     if "application/xml" in candidate or "text/xml" in candidate:
         return True
-    return any(token in candidate for token in (".xml", "soap", "wsdl", "rss", "atom", "import"))
+    if any(token in candidate for token in (".xml", "soap", "wsdl", "rss", "atom", "import")):
+        return True
+    # 请求体本身就是一段 XML（POST 场景最常见），直接算命中
+    stripped = (body or "").lstrip()
+    if stripped.startswith("<?xml") or stripped.startswith("<"):
+        return True
+    return bool(_XML_PATH_SEGMENT_RE.search(url.lower()))
 
 
 # 读到系统文件才算数。这几个字符串在正常页面里不会出现。
