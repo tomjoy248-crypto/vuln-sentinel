@@ -82,3 +82,41 @@ describe('parseJsonResponse', () => {
     await expect(parseJsonResponse(response)).resolves.toEqual({ token: 'test-token' });
   });
 });
+
+describe('apiPost 的 401', () => {
+  const unauthorized = () =>
+    new Response(JSON.stringify({ success: false, error: '请先登录（UNAUTHORIZED）' }), {
+      status: 401,
+      headers: { 'content-type': 'application/json' },
+    });
+
+  it('默认抛 authExpired，而不是把 401 当普通响应体返回', async () => {
+    // 这是「点按钮 → 401 → 报操作失败」的根因：POST 曾经 skipAuthExpiry，
+    // 401 变成 {success:false} 落到各页的 else 分支，catch 里的分流根本走不到。
+    localStorage.clear();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(unauthorized()));
+    localStorage.setItem('vs_token', 'stale');
+    const { apiPost, isAuthExpired } = await import('./api.js');
+    const err = await apiPost('/api/scan', { url: 'https://example.com' }).catch((e) => e);
+    expect(isAuthExpired(err)).toBe(true);
+    expect(err.status).toBe(401);
+    expect(localStorage.getItem('vs_token')).toBeNull();
+  });
+
+  it('登录接口仍返回 401 响应体，好让表单显示「密码错误」', async () => {
+    localStorage.clear();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ success: false, error: '用户名或密码错误' }), {
+        status: 401,
+        headers: { 'content-type': 'application/json' },
+      }),
+    ));
+    const { login } = await import('./api.js');
+    const data = await login({ username: 'u', password: 'wrong' });
+    expect(data.success).toBe(false);
+    expect(data.error).toContain('密码错误');
+    expect(data._status).toBe(401);
+    // 登录失败不该被当成「登录过期」把界面切成未登录态
+    expect(localStorage.getItem('vs_token')).toBeNull();
+  });
+});

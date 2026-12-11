@@ -215,12 +215,15 @@ export async function authFetch(url, options = {}) {
   throw new Error(`无法连接扫描服务（已等待 ${waited} 秒），请稍后重试或重启应用`);
 }
 
-export async function apiPost(url, body) {
-  const resp = await authFetch(url, {
-    skipAuthExpiry: true,
+// 401 在 POST 上原先被 skipAuthExpiry 吞掉，作为普通响应体返回，
+// 于是「点了按钮 → 登录过期」被各处写成「操作失败 / 失败：请先登录」。
+// 现在默认与 GET/PATCH/DELETE 一致：401 抛 authExpired 错误，由调用方提示重新登录。
+// 只有登录类接口要挡住 401（那是「密码错」不是「登录过期」），显式 skipAuthExpiry。
+export async function apiPost(url, body, options = {}) {
+  const resp = await authFetch(url, Object.assign({
     method: 'POST',
     body: JSON.stringify(body)
-  });
+  }, options));
   const data = await parseJsonResponse(resp);
   if (data && typeof data === 'object') {
     data._status = resp.status;
@@ -266,12 +269,12 @@ export async function apiPatch(url, body) {
 export function publicConfig() { return apiGet('/api/config'); }
 
 // Auth
-export function register(body) { return apiPost('/api/register', body); }
-export function login(body) { return apiPost('/api/login', body); }
-export function resetPassword(body) { return apiPost('/api/reset-password', body); }
-export function confirmPasswordReset(body) { return apiPost('/api/auth/password-reset/confirm', body); }
-export function resendVerification() { return apiPost('/api/auth/resend-verification', {}); }
-export function verifyEmailToken(body) { return apiPost('/api/auth/verify-email', body); }
+export function register(body) { return apiPost('/api/register', body, { skipAuthExpiry: true }); }
+export function login(body) { return apiPost('/api/login', body, { skipAuthExpiry: true }); }
+export function resetPassword(body) { return apiPost('/api/reset-password', body, { skipAuthExpiry: true }); }
+export function confirmPasswordReset(body) { return apiPost('/api/auth/password-reset/confirm', body, { skipAuthExpiry: true }); }
+export function resendVerification() { return apiPost('/api/auth/resend-verification', {}, { skipAuthExpiry: true }); }
+export function verifyEmailToken(body) { return apiPost('/api/auth/verify-email', body, { skipAuthExpiry: true }); }
 export function credits() { return apiGet('/api/me/credits'); }
 export function usage(limit = 20, offset = 0) {
   return apiGet('/api/usage?limit=' + encodeURIComponent(limit) + '&offset=' + encodeURIComponent(offset));
@@ -331,7 +334,7 @@ export function unreadAlertCount() { return apiGet('/api/alerts/unread-count'); 
 // 注意：AI 状态查询统一走 main.js 里的 authFetch('/api/ai/status')。
 // 这里曾导出一个 aiStatus() 调的是 '/api/ai-status'（少一个斜杠，且无任何调用方），
 // 被 tree-shake 掉所以线上没暴露，但留着就是下一个坑，已删除。
-export function aiAdvisor(body) { return apiPost('/api/ai-advisor', body); }
+export function aiAdvisor(body) { return apiPost('/api/ai-advisor', body, { skipAuthExpiry: true }); }
 
 export function adminAuditLogs(limit = 50, offset = 0, action = '', filters = {}) {
   let q = '/api/admin/audit-logs?limit=' + encodeURIComponent(limit) + '&offset=' + encodeURIComponent(offset);

@@ -1890,8 +1890,11 @@ function startRealScan(url, host, deepScan, authorized) {
     finishStages();
     setTimeout(function() {
       if (_scanCancelled) return;
+      // 401 是登录过期，不能讲成「扫描服务连接失败」
       // 保留真实错误信息，而非笼统的"连接失败"
-      let errMsg = friendlyError(err) || '扫描服务连接失败，请检查网络或稍后重试';
+      let errMsg = isAuthExpired(err)
+        ? '登录已过期，请重新登录后再扫描'
+        : (friendlyError(err) || '扫描服务连接失败，请检查网络或稍后重试');
       renderScanError(errMsg, url);
       _scanInProgress = false;
       setButtonLoading("scan-btn", false);

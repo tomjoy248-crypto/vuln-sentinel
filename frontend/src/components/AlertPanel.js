@@ -13,7 +13,7 @@ import {
   isAuthExpired
 } from '../api.js';
 import { escapeHtml } from '../utils.js';
-import { showToast } from './Toast.js';
+import { showToast, showActionError } from './Toast.js';
 
 /** 渲染告警列表到 #alerts-list（两个页面都是这个容器） */
 export function loadAlerts(page) {
@@ -63,7 +63,8 @@ export function markAlertRead(alertId, ev) {
   apiMarkAlertRead(alertId)
     .then(function(data) {
       if (data.success) { loadAlerts(); updateAlertBadge(); }
-    });
+    })
+    .catch(function(e) { showActionError(e, '标记已读失败'); });
 }
 
 export function markAllAlertsRead() {
@@ -75,7 +76,8 @@ export function markAllAlertsRead() {
       let done = 0;
       unread.forEach(function(a) {
         apiMarkAlertRead(a.id)
-          .then(function() { done++; if (done >= unread.length) { loadAlerts(); updateAlertBadge(); showToast('已全部标记为已读'); } });
+          .then(function() { done++; if (done >= unread.length) { loadAlerts(); updateAlertBadge(); showToast('已全部标记为已读'); } })
+          .catch(function(e) { showActionError(e, '标记已读失败'); });
       });
     });
 }
