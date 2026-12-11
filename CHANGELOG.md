@@ -1,6 +1,6 @@
 # 更新日志
 
-## [12.6.11] - 2026-12-10
+## [12.6.11] - 2026-12-11
 
 ### 重构 - 同一个端点在前端只留一套实现
 
@@ -65,6 +65,11 @@ import 算引用，`setConnectBudget` 只被测试用）、多行 import 与 `as
 - 浏览器冒烟：`vite preview` + 本机 Chrome，依次切到 home/scan/assets/profile/tickets/
   billing/result/lab/surface/wb/evolution/fixer 共 12 个页面，**0 个 JS 异常**
   （仅剩预览服务器对 `/api/*` 回 500、未登录接口回 401 两类环境噪音）
+- CI `48776481027` 五个作业全绿（含新增的契约审计 `--fail-on MEDIUM` 一步），
+  发布 `48776500358` 全绿：版本一致性、NSIS 构建、安装生命周期测试、
+  线上资产二次下载校验（MZ 头 / 体积 / SHA256）
+- 安装包 `Vuln-Sentinel-12.6.11-win64-setup.exe`，50,510,689 B，
+  SHA256 `0E2359AFB89CB039A55703CB063E3FF4E0FEC6BCE8A72387CFB305063D0361BD`
 
 ## [12.6.10] - 2026-12-10
 
