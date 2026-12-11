@@ -71,6 +71,15 @@
   14 次检查全部 clean，0 个 `pageerror`
 - 冒烟自证：同一轮里 `/api/history`、`/api/me/credits` 实测返回 401，
   且注入「加载失败」探针能被检出，排除「检查本身失效」
+- **安装版复验**（12.6.13 安装包）：静默安装后 15 次页面检查（9 页 + 6 个 tab）
+  全部 clean、0 个 `pageerror`，同一轮 **31 个 `/api` 请求里 29 个返回 401**，
+  覆盖 `/api/me/credits`、`/api/dashboard`、`/api/trend`、`/api/assets`、
+  `/api/fix-tickets`、`/api/billing/recharges`、`/api/evolution/dashboard`、
+  `/api/ctf/challenges`、`/api/wb/sessions`、`/api/history` 等全部被修端点
+- 发布：CI `48794368861` 五作业全绿，发布 `48794378747` 全绿（7m39s），
+  安装包 50,510,736 B，
+  SHA256 `0FCABA701E7DA45196A6B6B890E5D9BAF0796CAB7130CA856DFA2C44DFB3F364`
+  （本地经镜像分片下载后逐位一致，MZ 头正常）
 
 ### 版本
 
