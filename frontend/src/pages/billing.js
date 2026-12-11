@@ -5,7 +5,8 @@ import {
   createOrder,
   getOrderStatus,
   recharges,
-  isLoggedIn
+  isLoggedIn,
+  isAuthExpired
 } from '../api.js';
 
 import {
@@ -218,7 +219,9 @@ function loadRechargeRecords(page) {
     renderPagination('billing-records-pagination', currentPage, totalPages, function(p) { loadRechargeRecords(p); });
     safeSetDisplay('billing-records-pagination', totalPages > 1 ? 'flex' : 'none');
   }).catch(function(e) {
-    listEl.innerHTML = '<div style="text-align:center;padding:20px;color:var(--danger)">读取充值记录失败</div>';
+    listEl.innerHTML = isAuthExpired(e)
+      ? '<div style="text-align:center;padding:20px;color:var(--text-secondary)">登录后可查看充值记录</div>'
+      : '<div style="text-align:center;padding:20px;color:var(--danger)">读取充值记录失败</div>';
   });
 }
 

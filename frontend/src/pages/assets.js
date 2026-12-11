@@ -17,7 +17,8 @@ import {
   createAsset,
   updateAsset,
   deleteAsset as apiDeleteAsset,
-  isLoggedIn
+  isLoggedIn,
+  isAuthExpired
 } from '../api.js';
 
 // ===== Internal helpers (originally in main.js) =====
@@ -47,12 +48,7 @@ let allAssets = [];
 
 export function loadAssets() {
   if (!isLoggedIn()) {
-    safeSetHtml('asset-list', '');
-    safeSetDisplay('asset-empty', 'block');
-    let empty = document.getElementById('asset-empty');
-    if (empty) {
-      empty.innerHTML = '<div class="ticket-empty-icon"></div><p>请先登录查看资产</p><p class="ticket-empty-hint">登录后管理您的域名资产</p>';
-    }
+    showAssetsLoggedOutState();
     return;
   }
   listAssets().then(function(data) {
@@ -64,10 +60,25 @@ export function loadAssets() {
       renderAssets(allAssets);
     }
   }).catch(function(e) {
+    // 残留过期 token 能通过上面的 isLoggedIn()：401 之后 token 才被清掉。
+    if (isAuthExpired(e)) {
+      allAssets = [];
+      showAssetsLoggedOutState();
+      return;
+    }
     showToast('加载资产失败: ' + e.message, 'error');
     allAssets = [];
     renderAssets(allAssets);
   });
+}
+
+function showAssetsLoggedOutState() {
+  safeSetHtml('asset-list', '');
+  safeSetDisplay('asset-empty', 'block');
+  let empty = document.getElementById('asset-empty');
+  if (empty) {
+    empty.innerHTML = '<div class="ticket-empty-icon"></div><p>请先登录查看资产</p><p class="ticket-empty-hint">登录后管理您的域名资产</p>';
+  }
 }
 
 export function renderAssets(assets) {

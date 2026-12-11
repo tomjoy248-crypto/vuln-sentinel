@@ -1,5 +1,5 @@
 // AI 安全工作台：多会话 + 流式聊天 + 工具编排（前端）
-import { apiGet, apiPost, apiDelete, authHeaders, isLoggedIn, API_BASE } from '../api.js';
+import { apiGet, apiPost, apiDelete, authHeaders, isLoggedIn, isAuthExpired, API_BASE } from '../api.js';
 import { escapeHtml } from '../utils.js';
 
 let currentSessionId = null;
@@ -100,7 +100,9 @@ async function loadSessions() {
       list.appendChild(item);
     });
   } catch (e) {
-    list.innerHTML = '<div style="padding:10px;color:#64748b;font-size:12px">加载失败</div>';
+    list.innerHTML = '<div style="padding:10px;color:#64748b;font-size:12px">'
+      + (isAuthExpired(e) ? '登录后使用' : '加载失败')
+      + '</div>';
   }
 }
 
@@ -115,7 +117,7 @@ async function selectSession(id) {
     if (!msgs.length) { renderEmptyState(); return; }
     msgs.forEach(m => appendMessage(m.role, m.content));
   } catch (e) {
-    appendMessage('assistant', '加载历史失败：' + e.message);
+    appendMessage('assistant', isAuthExpired(e) ? '登录已过期，请重新登录后继续。' : '加载历史失败：' + e.message);
   }
 }
 
@@ -176,6 +178,12 @@ async function sendMessage() {
       headers: authHeaders(),
       body: JSON.stringify({ session_id: currentSessionId, message: text }),
     });
+    if (resp.status === 401) {
+      // 流式接口走裸 fetch（要读 body stream），拿不到 api.js 的 401 收尾，
+      // 所以这里自己说清楚：不是「请求失败」，是登录没了。
+      appendMessage('assistant', '登录已过期，请重新登录后再继续。');
+      throw new Error('unauthorized');
+    }
     if (!resp.ok || !resp.body) {
       appendMessage('assistant', '请求失败（' + resp.status + '）');
       throw new Error('status ' + resp.status);
@@ -213,7 +221,7 @@ async function sendMessage() {
       }
     }
   } catch (e) {
-    if (!bubble) appendMessage('assistant', '请求失败：' + e.message);
+    if (!bubble && e.message !== 'unauthorized') appendMessage('assistant', '请求失败：' + e.message);
   } finally {
     sending = false;
     if (sendBtn) { sendBtn.disabled = false; sendBtn.textContent = '发送'; }

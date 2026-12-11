@@ -1,6 +1,7 @@
 /** 攻击面测绘页：子域 / 端口 / 服务指纹 / 敏感路径 */
 
 import { apiPost } from '../api.js';
+import { extractError } from '../utils.js';
 
 let _inited = false;
 
@@ -31,7 +32,8 @@ async function onRun() {
       const errs = (res.surface.errors || []).length;
       status.textContent = errs ? `测绘完成（${errs} 项跳过）` : '测绘完成';
     } else {
-      status.textContent = '失败：' + (res && res.error ? res.error : '未知错误');
+      // 后端 401 返回的是 {detail:"请先登录"}，只读 res.error 会得到「未知错误」
+      status.textContent = '失败：' + (extractError(res) || '未知错误');
     }
   } catch (e) {
     status.textContent = '请求失败：' + (e && e.message ? e.message : '网络错误');

@@ -31,7 +31,8 @@ import {
   resumeScanTask,
   retryScanTask,
   cancelScanTask,
-  authHeaders
+  authHeaders,
+  isAuthExpired
 } from '../api.js';
 
 import {
@@ -57,6 +58,11 @@ import {
   markAllAlertsRead,
   updateAlertBadge
 } from '../components/AlertPanel.js';
+
+import {
+  loadNotificationSettings,
+  saveNotificationSettings
+} from '../components/NotificationSettings.js';
 
 import { showToast } from '../components/Toast.js';
 
@@ -290,7 +296,13 @@ export function loadCreditsUsage(page) {
   let limit = 10;
   let offset = (page - 1) * limit;
   let listEl = document.getElementById('credits-usage-list');
-  if (listEl) listEl.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-secondary)">正在读取使用记录...</div>';
+  if (!listEl) return;
+  if (!isLoggedIn()) {
+    listEl.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-secondary)">登录后可查看额度明细</div>';
+    safeSetDisplay('credits-pagination', 'none');
+    return;
+  }
+  listEl.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-secondary)">正在读取使用记录...</div>';
   updateUserCredits();
   usage(limit, offset).then(function(data) {
     let logs = (data && data.data && data.data.logs) || (data && data.logs) || [];
@@ -304,7 +316,11 @@ export function loadCreditsUsage(page) {
     renderPagination('credits-pagination', currentPage, totalPages, function(p) { loadCreditsUsage(p); });
     safeSetDisplay('credits-pagination', totalPages > 1 ? 'flex' : 'none');
   }).catch(function(e) {
-    if (listEl) listEl.innerHTML = '<div style="text-align:center;padding:20px;color:var(--danger)">读取使用记录失败</div>';
+    if (listEl) {
+      listEl.innerHTML = isAuthExpired(e)
+        ? '<div style="text-align:center;padding:20px;color:var(--text-secondary)">登录后可查看额度明细</div>'
+        : '<div style="text-align:center;padding:20px;color:var(--danger)">读取使用记录失败</div>';
+    }
   });
 }
 
@@ -397,7 +413,11 @@ function loadScanTasks() {
       if (['failed','timeout'].includes(state)) action += ' <button class="btn btn-secondary" data-task-action="retry" data-task-id="' + escapeHtml(task.task_id) + '">重试</button>';
       return '<div style="display:flex;justify-content:space-between;gap:10px;align-items:center;padding:10px;border-bottom:1px solid var(--border)"><div><strong>' + escapeHtml(task.url || '-') + '</strong><div class="card-desc">' + escapeHtml(state) + ' · ' + escapeHtml(task.task_id || '') + '</div></div><div>' + action + '</div></div>';
     }).join('');
-  }).catch(function(error) { el.innerHTML = '<div class="auth-form-error">' + escapeHtml(error.message || '任务读取失败') + '</div>'; });
+  }).catch(function(error) {
+    el.innerHTML = isAuthExpired(error)
+      ? '<div class="card-desc">登录后可查看扫描任务</div>'
+      : '<div class="auth-form-error">' + escapeHtml(error.message || '任务读取失败') + '</div>';
+  });
 }
 
 document.addEventListener('click', function(event) {
@@ -439,7 +459,9 @@ function loadAdminLogs() {
     let usersEl = document.getElementById('admin-user-list');
     if (usersEl) usersEl.innerHTML = renderAdminUsers(users);
   }).catch(function(e) {
-    let message = escapeHtml(e.message || '日志读取失败');
+    let message = isAuthExpired(e)
+      ? '登录已过期，请重新登录后查看审计日志'
+      : escapeHtml(e.message || '日志读取失败');
     if (auditEl) auditEl.innerHTML = '<div class="auth-form-error">' + message + '</div>';
     if (emailEl) emailEl.innerHTML = '<div class="auth-form-error">' + message + '</div>';
   });
@@ -647,38 +669,8 @@ function renderAIConfig() {
 }
 
 // ========== Notification / 告警 Functions ==========
-// 渲染与已读操作在 components/AlertPanel.js，设置弹层与个人页共用一份。
-
-function loadNotificationSettings() {
-  fetch('/api/me/notifications', { headers: authHeaders() })
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-      if (data.success) {
-        let emailEl = document.getElementById('notify-email-input');
-        let webhookEl = document.getElementById('notify-webhook-input');
-        let thresholdEl = document.getElementById('notify-threshold-select');
-        if (emailEl) emailEl.value = data.email || '';
-        if (webhookEl) webhookEl.value = data.webhook || '';
-        if (thresholdEl) thresholdEl.value = data.threshold || 'high';
-      }
-    });
-}
-
-function saveNotificationSettings() {
-  let email = document.getElementById('notify-email-input').value.trim();
-  let webhook = document.getElementById('notify-webhook-input').value.trim();
-  let threshold = document.getElementById('notify-threshold-select').value;
-  fetch('/api/me/notifications', {
-    method: 'POST',
-    headers: Object.assign({'Content-Type': 'application/json'}, authHeaders()),
-    body: JSON.stringify({ email: email, webhook: webhook, threshold: threshold }),
-  })
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-      if (data.success) { showToast('通知设置已保存', 'success'); }
-      else { showToast(data.error || '保存失败', 'error'); }
-    });
-}
+// 渲染与已读操作在 components/AlertPanel.js，设置读写与设置弹层共用
+// components/NotificationSettings.js，这里只负责转发给模板 onclick。
 
 function toggleApiKeyVisibility() {
   let input = document.getElementById('ai-config-apikey');

@@ -59,6 +59,20 @@ function delay(ms) {
   return new Promise(function(resolve) { setTimeout(resolve, ms); });
 }
 
+// 读接口拿到 5xx 时要抛错，不能把错误体当数据往下传。
+// 之前 apiGet 对 500 也照样解析 JSON，页面读不到 data.history 就走
+// 「暂无扫描记录」分支——把服务器故障显示成「你没有数据」，比报错更难查。
+function assertReadable(resp, data) {
+  if (!resp || resp.status < 500) return data;
+  const detail = data && (data.detail || data.error || data.message);
+  const text = typeof detail === 'string' && detail.trim()
+    ? detail.trim()
+    : '服务端错误（HTTP ' + resp.status + '）';
+  const err = new Error(text);
+  err.status = resp.status;
+  throw err;
+}
+
 // 本地 sidecar 冷启动要十几秒才开始监听端口。连接层的失败不能直接当成「后端不在」，
 // 先按退避重试一段时间；真的连不上再报错。测试里用 setConnectBudget 调小。
 let CONNECT_BUDGET_MS = 25000;
@@ -118,6 +132,17 @@ export function setAuthExpiredHandler(fn) {
   AUTH_EXPIRED_HANDLER = typeof fn === 'function' ? fn : null;
 }
 
+// 区分「登录过期」和「真的加载失败」。
+// 401 之后 token 已被清掉，页面既不该报「加载失败」，也不该把
+// 「登录状态已过期，请重新登录…」这串技术文案糊到用户脸上。
+// 所有自动触发的加载函数都用它分流：未登录就给引导语，真失败才说失败。
+export function isAuthExpired(err) {
+  if (!err) return false;
+  if (err.authExpired === true) return true;
+  // 兜底: 上游把错误重新包过一层时标记会丢，但此时 token 已经没了
+  return err.status === 401 && !isLoggedIn();
+}
+
 function notifyAuthExpired() {
   if (!AUTH_EXPIRED_HANDLER) return;
   try { AUTH_EXPIRED_HANDLER(); } catch (e) {}
@@ -169,6 +194,8 @@ export async function authFetch(url, options = {}) {
           const authErr = new Error('登录状态已过期，请重新登录后再继续使用扫描功能');
           // 登录过期是终态，重试只会把用户多晾 25 秒
           authErr.noRetry = true;
+          authErr.authExpired = true;
+          authErr.status = 401;
           throw authErr;
         }
         return resp;
@@ -209,7 +236,7 @@ export async function apiGet(url) {
     data._status = resp.status;
     data._statusText = resp.statusText;
   }
-  return data;
+  return assertReadable(resp, data);
 }
 
 export async function apiDelete(url) {
@@ -219,7 +246,7 @@ export async function apiDelete(url) {
     data._status = resp.status;
     data._statusText = resp.statusText;
   }
-  return data;
+  return assertReadable(resp, data);
 }
 
 export async function apiPatch(url, body) {
@@ -232,7 +259,7 @@ export async function apiPatch(url, body) {
     data._status = resp.status;
     data._statusText = resp.statusText;
   }
-  return data;
+  return assertReadable(resp, data);
 }
 
 // Public config
@@ -249,6 +276,10 @@ export function credits() { return apiGet('/api/me/credits'); }
 export function usage(limit = 20, offset = 0) {
   return apiGet('/api/usage?limit=' + encodeURIComponent(limit) + '&offset=' + encodeURIComponent(offset));
 }
+
+// Notification settings
+export function notifications() { return apiGet('/api/me/notifications'); }
+export function saveNotifications(body) { return apiPost('/api/me/notifications', body); }
 
 // Scan
 export function scan(body) { return apiPost('/api/scan', body); }

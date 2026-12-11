@@ -14,7 +14,7 @@ import {
   authFetch, apiPost, apiGet, apiDelete, apiPatch, scan, history, trend,
   deleteHistory, verifyFix as apiVerifyFix,
   exportSRCReport, verifyReproduce, findingFeedback, createTicket,
-  isLoggedIn, getToken
+  isLoggedIn, getToken, isAuthExpired
 } from '../api.js';
 
 import { isSRCFormat, renderSRCResult, init as initResultPage } from './result.js';
@@ -4006,8 +4006,8 @@ function clearScanHistory() {
       updateProfileStats();
       renderScanHistory();
     })
-    .catch(function() {
-      showToast('清空失败，请检查网络', 'error');
+    .catch(function(e) {
+      showToast(isAuthExpired(e) ? '登录已过期，请重新登录后再试' : '清空失败，请检查网络', 'error');
     });
 }
 
@@ -4094,7 +4094,7 @@ function doHistoryCompare() {
     let list = safeGetElement('scan-history-list');
     if (list) list.innerHTML = html;
     safeSetDisplay('history-pagination', 'none');
-  }).catch(function(){ showToast('加载失败'); });
+  }).catch(function(e){ showToast(isAuthExpired(e) ? '登录已过期，请重新登录后再对比' : '加载失败', isAuthExpired(e) ? 'warn' : 'error'); });
 }
 
 // ----- compareHistoryItems -----
@@ -4202,7 +4202,16 @@ function renderScanHistory(page) {
     });
     list.innerHTML = html;
     renderPagination('history-pagination', page, totalPages, 'renderScanHistory');
-  }).catch(function() {
+  }).catch(function(e) {
+    // 开头那道 isLoggedIn() 挡不住残留的过期 token：会带着旧 token 请求 →
+    // 401 → api 层清 token 并抛错。这时候说「加载失败，请检查网络」是纯误导。
+    if (isAuthExpired(e)) {
+      list.innerHTML = '<p style="text-align:center;color:var(--text-lighter);padding:20px 0">登录后可查看扫描历史</p>';
+      safeSetDisplay('history-pagination', 'none');
+      let tw = document.getElementById('history-trend-wrap');
+      if (tw) tw.style.display = 'none';
+      return;
+    }
     list.innerHTML = '<p style="text-align:center;color:var(--danger);padding:20px 0">加载失败，请检查网络</p>';
   });
 }
@@ -4219,8 +4228,8 @@ function restoreScanFromHistory(index) {
     let urlInput = document.getElementById('scan-url');
     if (urlInput) urlInput.value = h.url || '';
     showToast('已填入历史网址，点击"下一步"重新扫描');
-  }).catch(function() {
-    showToast('加载历史记录失败');
+  }).catch(function(e) {
+    showToast(isAuthExpired(e) ? '登录已过期，请重新登录后再查看历史' : '加载历史记录失败', isAuthExpired(e) ? 'warn' : 'error');
   });
 }
 

@@ -1,6 +1,6 @@
 /** CTF 靶场：自己构造 HTTP 请求去打虚拟靶站，拿到 flag 才算通关。 */
 
-import { apiGet, apiPost, getToken } from '../api.js';
+import { apiGet, apiPost, getToken, isAuthExpired } from '../api.js';
 
 let _inited = false;
 let _challenges = [];
@@ -120,7 +120,7 @@ async function loadChallenges() {
     if (_challenges.length && !_current) selectChallenge(_challenges[0].id);
     else if (_current) selectChallenge(_current);
   } catch (e) {
-    list.textContent = '加载失败：' + (e.message || '未知错误');
+    list.textContent = isAuthExpired(e) ? '登录后可进入靶场' : '加载失败：' + (e.message || '未知错误');
   }
 }
 

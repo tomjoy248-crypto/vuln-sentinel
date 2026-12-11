@@ -1,7 +1,7 @@
 // ========== Fix Tickets (store + service layer) ==========
 import { escapeHtml, safeSetHtml, safeSetDisplay, copyToClipboard, isPaymentRequired, paymentRequiredMessage } from '../utils.js';
 import { showToast } from '../components/Toast.js';
-import { isLoggedIn, apiGet } from '../api.js';
+import { isLoggedIn, apiGet, isAuthExpired } from '../api.js';
 import { appStore } from '../store.js';
 import * as ticketService from '../services/ticketService.js';
 import { updateUserCredits } from './profile.js';
@@ -199,17 +199,27 @@ export function switchTicketTab(status) {
 
 export function loadTickets() {
   if (!isLoggedIn()) {
-    safeSetDisplay('ticket-workbench', 'none');
-    safeSetDisplay('ticket-empty', 'block');
-    safeSetDisplay('ticket-batch-bar', 'none');
-    safeSetHtml('ticket-empty', '<div class="ticket-empty"><div class="ticket-empty-icon"></div><p>请先登录查看工单</p></div>');
+    showTicketLoggedOutState();
     return;
   }
   return ticketService.loadTickets().then(function () {
     renderTickets();
   }).catch(function (e) {
+    // 残留的过期 token 能通过上面那道 isLoggedIn()：请求 401 后 api 层才清 token。
+    // 这时工单不是「加载失败」，是「没登录」。
+    if (isAuthExpired(e)) {
+      showTicketLoggedOutState();
+      return;
+    }
     showToast('加载工单失败: ' + e.message, 'error');
   });
+}
+
+function showTicketLoggedOutState() {
+  safeSetDisplay('ticket-workbench', 'none');
+  safeSetDisplay('ticket-empty', 'block');
+  safeSetDisplay('ticket-batch-bar', 'none');
+  safeSetHtml('ticket-empty', '<div class="ticket-empty"><div class="ticket-empty-icon"></div><p>请先登录查看工单</p></div>');
 }
 
 /**
@@ -614,9 +624,10 @@ export function loadTicketTimeline(id) {
         }).join('');
       }
     }
-  }).catch(function () {
-    container.innerHTML = '<div class="ticket-timeline-empty">加载失败</div>';
-    if (activityContainer) activityContainer.innerHTML = '<div class="ticket-timeline-empty">加载失败</div>';
+  }).catch(function (e) {
+    let text = isAuthExpired(e) ? '登录后可查看处理记录' : '加载失败';
+    container.innerHTML = '<div class="ticket-timeline-empty">' + text + '</div>';
+    if (activityContainer) activityContainer.innerHTML = '<div class="ticket-timeline-empty">' + text + '</div>';
   });
 }
 

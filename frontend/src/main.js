@@ -31,6 +31,7 @@ import {
   isLoggedIn,
   getUsername,
   setAuthExpiredHandler,
+  isAuthExpired,
   findingFeedback,
   listFindingFeedback,
   aiAdvisor
@@ -41,6 +42,10 @@ import {
   markAllAlertsRead,
   updateAlertBadge
 } from './components/AlertPanel.js';
+import {
+  loadNotificationSettings,
+  saveNotificationSettings
+} from './components/NotificationSettings.js';
 
 let lastFixerResult = null;
 
@@ -866,7 +871,12 @@ function loadEvolution() {
       if (c) c.innerHTML = '<div class="ticket-empty"><div class="ticket-empty-icon"></div><p>暂未登录或无数据</p></div>';
     }
   }).catch(function(e) {
-    if (c) c.innerHTML = '<div class="ticket-empty"><div class="ticket-empty-icon"></div><p>加载失败: ' + escapeHtml(e.message) + '</p></div>';
+    if (!c) return;
+    if (isAuthExpired(e)) {
+      c.innerHTML = '<div class="ticket-empty"><div class="ticket-empty-icon"></div><p>请先登录</p><p class="ticket-empty-hint">登录后使用智能学习、主动监控、团队协作与安全顾问</p></div>';
+      return;
+    }
+    c.innerHTML = '<div class="ticket-empty"><div class="ticket-empty-icon"></div><p>加载失败: ' + escapeHtml(e.message) + '</p></div>';
   });
 }
 
@@ -2068,37 +2078,6 @@ function toggleAISetting(key) {
 
 // ===== Notification / 告警 Functions =====
 // 告警面板的渲染与已读操作在 components/AlertPanel.js，设置弹层与个人页共用一份。
-
-function loadNotificationSettings() {
-  fetch('/api/me/notifications', { headers: authHeaders() })
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-      if (data.success) {
-        let emailEl = document.getElementById('notify-email-input');
-        let webhookEl = document.getElementById('notify-webhook-input');
-        let thresholdEl = document.getElementById('notify-threshold-select');
-        if (emailEl) emailEl.value = data.email || '';
-        if (webhookEl) webhookEl.value = data.webhook || '';
-        if (thresholdEl) thresholdEl.value = data.threshold || 'high';
-      }
-    });
-}
-
-function saveNotificationSettings() {
-  let email = document.getElementById('notify-email-input').value.trim();
-  let webhook = document.getElementById('notify-webhook-input').value.trim();
-  let threshold = document.getElementById('notify-threshold-select').value;
-  fetch('/api/me/notifications', {
-    method: 'POST',
-    headers: Object.assign({'Content-Type': 'application/json'}, authHeaders()),
-    body: JSON.stringify({ email: email, webhook: webhook, threshold: threshold }),
-  })
-    .then(function(r) { return r.json(); })
-    .then(function(data) {
-      if (data.success) { showToast('通知设置已保存', 'success'); }
-      else { showToast(data.error || '保存失败', 'error'); }
-    });
-}
 
 function toggleApiKeyVisibility() {
   let input = document.getElementById('ai-config-apikey');

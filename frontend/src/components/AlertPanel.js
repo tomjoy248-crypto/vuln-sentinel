@@ -9,7 +9,8 @@ import {
   loadAlerts as apiLoadAlerts,
   markAlertRead as apiMarkAlertRead,
   unreadAlertCount,
-  isLoggedIn
+  isLoggedIn,
+  isAuthExpired
 } from '../api.js';
 import { escapeHtml } from '../utils.js';
 import { showToast } from './Toast.js';
@@ -50,8 +51,10 @@ export function loadAlerts(page) {
       document.getElementById('alerts-pagination').style.display = 'none';
       updateAlertBadge();
     })
-    .catch(function() {
-      listEl.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-secondary)">读取失败</div>';
+    .catch(function(e) {
+      listEl.innerHTML = '<div style="text-align:center;padding:20px;color:var(--text-secondary)">'
+        + (isAuthExpired(e) ? '登录后可查看告警记录' : '读取失败')
+        + '</div>';
     });
 }
 
