@@ -539,7 +539,11 @@ function loadDashboard() {
       ? data.recent_scans[0].score
       : null;
     setStatNumber(el4, recent, typeof recent === 'number' ? getScoreColor(recent) : null);
-  }).catch(function() {});
+  }).catch(function() {
+    // 过期 token 同样是「401 → api 层清 token」。统计卡这时候还留在屏幕上显示 `--`，
+    // 看起来像数字没加载出来；按未登录处理把整块收起，和匿名首屏保持一致。
+    if (!isLoggedIn() && overview) overview.style.display = 'none';
+  });
   // 首页只留一套趋势图（#trend-chart 的 SVG）。旧的 #trend-panel + canvas
   // 那套已经在模板里删掉——它登录后无条件 display:block，无数据时是一个
   // 200px 高的空黑块，比"没有图"更难看，而且和下面的趋势卡完全重复。
@@ -4390,10 +4394,15 @@ window.loadTrendChart = function(days) {
     container.classList.remove('is-empty');
     setTrendRangeVisible(true);
     container.innerHTML = buildTrendSvg(points, labels, days);
-  }).catch(function(e) {
+  }).catch(function() {
     setTrendRangeVisible(false);
     container.classList.add('is-empty');
-    container.innerHTML = '<span>加载趋势失败，请稍后重试</span>';
+    // 401 也会走到这里：api 层已经把 token 清掉了，这时说「加载失败」
+    // 等于把「没登录」讲成故障。老用户升级后第一次打开必现（残留旧 token），
+    // 首屏一进来就看到红字，像装坏了。
+    container.innerHTML = isLoggedIn()
+      ? '<span>加载趋势失败，请稍后重试</span>'
+      : '<span>登录后可查看风险趋势。</span>';
   });
 };
 
