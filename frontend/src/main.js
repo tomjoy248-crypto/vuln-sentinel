@@ -46,6 +46,8 @@ import {
   loadNotificationSettings,
   saveNotificationSettings
 } from './components/NotificationSettings.js';
+// toast 曾在这里另有一份逐字重复的实现；与 pages 共用一个队列才不会各自计数
+import { showToast, showActionError } from './components/Toast.js';
 
 let lastFixerResult = null;
 
@@ -692,60 +694,6 @@ function navigateTo(page) {
   }
 }
 
-// Toast 队列（最多堆叠 3 条，每条显示 2.5 秒，新消息从底部滑入）
-let _toastQueue = [];
-let _toastActive = 0;
-let _TOAST_MAX = 3;
-let _TOAST_DURATION = 2500;
-
-function showToast(msg, type) {
-  _toastQueue.push({ msg: msg, type: type });
-  _processToastQueue();
-}
-
-function _processToastQueue() {
-  if (_toastActive >= _TOAST_MAX || _toastQueue.length === 0) return;
-  let item = _toastQueue.shift();
-  _toastActive++;
-
-  let container = document.getElementById('toast-container');
-  if (!container) { _toastActive--; return; }
-  let t = document.createElement('div');
-  t.className = 'toast';
-
-  let icon = 'ℹ️';
-  if (item.type === 'error') icon = '[错误]';
-  else if (item.type === 'success') icon = '[成功]';
-  else if (item.type === 'warn') icon = '[警告]';
-  let iconSpan = document.createElement('span');
-  iconSpan.textContent = icon + ' ';
-  iconSpan.style.marginRight = '6px';
-  t.appendChild(iconSpan);
-  t.appendChild(document.createTextNode(item.msg));
-
-  if (item.type === 'error') t.classList.add('error');
-  else if (item.type === 'success') t.classList.add('success');
-
-  container.appendChild(t);
-
-  // 触发重排后添加 show 类，实现滑入动画
-  requestAnimationFrame(function() {
-    requestAnimationFrame(function() {
-      t.classList.add('show');
-    });
-  });
-
-  setTimeout(function() {
-    t.classList.add('hiding');
-    t.classList.remove('show');
-    setTimeout(function() {
-      if (t.parentNode) t.parentNode.removeChild(t);
-      _toastActive--;
-      _processToastQueue();
-    }, 300);
-  }, _TOAST_DURATION);
-}
-
 // ========== 11-S+ finding 误报反馈 ==========
 function submitFindingFeedback(btn, findingName, scanId, isFalsePositive) {
   if (!findingName) { showToast('finding 名称缺失', 'error'); return; }
@@ -822,7 +770,7 @@ function submitFindingFeedback(btn, findingName, scanId, isFalsePositive) {
     .catch(function(e) {
       btn.disabled = false;
       btn.innerHTML = originalText;
-      showToast('提交失败: ' + e.message, 'error');
+      showActionError(e, '提交失败: ' + e.message);
     });
 }
 
@@ -1092,7 +1040,7 @@ function createMonitor() {
     .then(function(r) { return r.json(); }).then(function(data) {
       if (data.id || data.monitor_id) { showToast('监控已创建', 'success'); loadEvolution(); }
       else { showToast('创建失败', 'error'); }
-    }).catch(function(e) { showToast('创建失败: ' + e.message, 'error'); });
+    }).catch(function(e) { showActionError(e, '创建失败: ' + e.message); });
 }
 
 function aiAsk() {
