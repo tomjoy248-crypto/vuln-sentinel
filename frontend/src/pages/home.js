@@ -7,7 +7,7 @@ import {
   isPaymentRequired, paymentRequiredMessage, setStatNumber
 } from '../utils.js';
 
-import { showToast } from '../components/Toast.js';
+import { showToast, showActionError } from '../components/Toast.js';
 import JSZip from 'jszip';
 
 import {
@@ -681,13 +681,15 @@ async function runAuditWorkbench() {
     if (statusEl) statusEl.textContent = trustedFindings.length > 0 ? '审计完成，已发现可信项。' : (auditFindings.length > 0 ? '审计完成，发现少量建议复核项，优先人工确认。' : '审计完成，未发现明显源码泄露迹象。');
     showToast('审计完成', 'success');
   } catch (error) {
-    let message = friendlyError(error);
+    const expired = isAuthExpired(error);
+    // 401 是登录过期，不是审计出错，别在状态栏和结果区写「审计失败」
+    const message = expired ? '登录已过期，请重新登录后再审计' : '审计失败：' + friendlyError(error);
     lastAuditWorkbenchResult = null;
-    if (statusEl) statusEl.textContent = '审计失败：' + message;
+    if (statusEl) statusEl.textContent = message;
     if (resultEl) {
       resultEl.innerHTML = '<div style="padding:14px 16px;border:1px solid rgba(199,84,80,0.25);border-radius:2px;background:rgba(199,84,80,0.08);color:var(--text-secondary)">' + escapeHtml(message) + '</div>';
     }
-    showToast('审计失败：' + message, 'error');
+    showToast(message, expired ? 'warn' : 'error');
   } finally {
     _auditWorkbenchInProgress = false;
     if (runBtn) {
@@ -748,7 +750,7 @@ function downloadAuditReport() {
       showToast('审计 PDF 已下载');
     });
   }).catch(function(error) {
-    showToast('导出失败：' + friendlyError(error), 'error');
+    showActionError(error, '导出失败：' + friendlyError(error));
   }).finally(function() {
     if (btn) {
       btn.disabled = false;
@@ -1522,7 +1524,7 @@ function quickDemo(url) {
   startScanDirect();
   } catch (e) {
     console.error('quickDemo error:', e);
-    showToast('启动未完成：' + (e.message || String(e)), 'error');
+    showActionError(e, '启动未完成：' + (e.message || String(e)));
   }
 }
 
@@ -1662,7 +1664,7 @@ function confirmVerification() {
     }
   }).catch(function(err) {
     if (btn) { btn.disabled = false; btn.textContent = '我已添加验证信息，确认验证'; }
-    showToast('验证请求失败：' + err.message, 'error');
+    showActionError(err, '验证请求失败：' + err.message);
   });
 }
 
@@ -1781,7 +1783,7 @@ function startScan() {
     if (rc) {
       rc.innerHTML = '<div class="card" style="text-align:center;padding:40px 20px"><div style="font-size:48px;margin-bottom:12px">错误：</div><h3 style="color:var(--danger);margin-bottom:8px">启动失败</h3><p style="color:var(--text-secondary);font-size:13px;margin-bottom:16px">页面在启动扫描时遇到问题。</p><p style="color:var(--text-lighter);font-size:12px;margin-bottom:16px">错误信息：' + escapeHtml(e.message || String(e)) + '</p><button class="btn btn-primary" onclick="navigateTo(\'home\')"> 返回首页</button></div>';
     } else {
-      showToast('启动失败：' + (e.message || String(e)), 'error');
+      showActionError(e, '启动失败：' + (e.message || String(e)));
     }
   }
 }
@@ -3986,7 +3988,7 @@ function runVerifyFix() {
     }
   }).catch(function(e) {
     if (btn) { btn.disabled = false; btn.textContent = '验证修复效果'; }
-    showToast('验证扫描出错: ' + e.message, 'error');
+    showActionError(e, '验证扫描出错: ' + e.message);
   });
 }
 

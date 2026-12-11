@@ -1,7 +1,11 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ apiGet: vi.fn(), apiPost: vi.fn() }));
-vi.mock('../api.js', () => ({ apiGet: mocks.apiGet, apiPost: mocks.apiPost }));
+vi.mock('../api.js', () => ({
+  apiGet: mocks.apiGet,
+  apiPost: mocks.apiPost,
+  isAuthExpired: (e) => !!(e && (e.authExpired === true || e.status === 401)),
+}));
 
 const FLAG = 'FLAG{idor_order_2026}';
 
@@ -257,6 +261,32 @@ describe('CTF 靶场页', () => {
     await tick();
     expect(mocks.apiGet).toHaveBeenCalledWith(expect.stringContaining('level=1'));
     expect(document.getElementById('lab-hint-list').textContent).toContain('先改数字试试');
+  });
+
+  it('登录过期时提示重新登录，不能报成「请求失败」', async () => {
+    await loadLab();
+    document.querySelector('[data-id="idor-order"]').click();
+    mocks.apiPost.mockRejectedValue(
+      Object.assign(new Error('unauthorized'), { status: 401, authExpired: true })
+    );
+    document.getElementById('lab-send').click();
+    await tick();
+    await tick();
+    const status = document.getElementById('lab-status').textContent;
+    expect(status).toContain('登录已过期');
+    expect(status).not.toContain('请求失败');
+  });
+
+  it('真正的请求失败仍照实说失败', async () => {
+    await loadLab();
+    document.querySelector('[data-id="idor-order"]').click();
+    mocks.apiPost.mockRejectedValue(new Error('靶站无响应'));
+    document.getElementById('lab-send').click();
+    await tick();
+    await tick();
+    const status = document.getElementById('lab-status').textContent;
+    expect(status).toContain('请求失败：靶站无响应');
+    expect(status).not.toContain('登录已过期');
   });
 });
 

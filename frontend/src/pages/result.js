@@ -1,7 +1,7 @@
 /** SRC 级扫描结果页 */
 
 import { escapeHtml, escapeAttr, getScoreColor, getScoreGradient, getRiskColor, getRiskClass, formatDate, copyToClipboard } from '../utils.js';
-import { showToast } from '../components/Toast.js';
+import { showToast, showActionError } from '../components/Toast.js';
 import { exportSRCReport, verifyReproduce, verifyPoc, findingFeedback, createTicket, isLoggedIn } from '../api.js';
 
 const navigateTo = (...args) => typeof window.navigateTo === 'function' && window.navigateTo(...args);
@@ -1061,7 +1061,7 @@ async function onExportSRCReport() {
     URL.revokeObjectURL(url);
     showToast('SRC 报告已开始下载');
   } catch (e) {
-    showToast('导出失败：' + (e && e.message ? e.message : '未知错误'));
+    showActionError(e, '导出失败：' + (e && e.message ? e.message : '未知错误'));
   }
 }
 
@@ -1085,7 +1085,7 @@ async function onFindingAction(e) {
         showToast('验证失败：' + (res && res.error ? res.error : '未知错误'));
       }
     } catch (e) {
-      showToast('验证请求失败');
+      showActionError(e, '验证请求失败');
     } finally {
       btn.textContent = '验证复现';
       btn.disabled = false;
@@ -1114,7 +1114,7 @@ async function onFindingAction(e) {
         showToast('验证失败：' + (res && res.error ? res.error : '未知错误'));
       }
     } catch (e) {
-      showToast('验证请求失败');
+      showActionError(e, '验证请求失败');
     } finally {
       btn.textContent = '🔬 PoC 验证';
       btn.disabled = false;
@@ -1156,7 +1156,7 @@ async function onFindingAction(e) {
       }
     }
   } catch (e) {
-    showToast(action === 'ticket' ? '工单创建失败' : '反馈请求失败');
+    showActionError(e, action === 'ticket' ? '工单创建失败' : '反馈请求失败');
   } finally {
     btn.textContent = idleText;
     btn.disabled = false;

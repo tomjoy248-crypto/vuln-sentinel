@@ -1,6 +1,6 @@
 /** 攻击面测绘页：子域 / 端口 / 服务指纹 / 敏感路径 */
 
-import { apiPost } from '../api.js';
+import { apiPost, isAuthExpired } from '../api.js';
 import { extractError } from '../utils.js';
 
 let _inited = false;
@@ -36,7 +36,9 @@ async function onRun() {
       status.textContent = '失败：' + (extractError(res) || '未知错误');
     }
   } catch (e) {
-    status.textContent = '请求失败：' + (e && e.message ? e.message : '网络错误');
+    status.textContent = isAuthExpired(e)
+      ? '登录已过期，请重新登录后再测绘'
+      : '请求失败：' + (e && e.message ? e.message : '网络错误');
   } finally {
     btn.disabled = false;
     btn.textContent = '开始测绘';

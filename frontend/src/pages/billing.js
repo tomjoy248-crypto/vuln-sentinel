@@ -17,7 +17,7 @@ import {
   extractError
 } from '../utils.js';
 
-import { showToast } from '../components/Toast.js';
+import { showToast, showActionError } from '../components/Toast.js';
 
 const navigateTo = (...args) => typeof window.navigateTo === 'function' && window.navigateTo(...args);
 const updateUserCredits = () => typeof window.updateUserCredits === 'function' && window.updateUserCredits();
@@ -194,7 +194,7 @@ function buyPlan(planId, ev) {
       showToast('订单状态异常', 'error');
     }
   }).catch(function(e) {
-    showToast('购买失败：' + (e.message || '网络错误'), 'error');
+    showActionError(e, '购买失败：' + (e.message || '网络错误'));
   });
 }
 

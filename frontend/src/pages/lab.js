@@ -34,6 +34,12 @@ function setStatus(text, tone) {
   if (tone) el.classList.add(tone);
 }
 
+// 打靶动作失败的统一文案：401 是登录过期，不能报成「请求失败」
+function failText(e, label) {
+  if (isAuthExpired(e)) return '登录已过期，请重新登录';
+  return label + '：' + (e.message || '未知错误');
+}
+
 export function init() {
   if (_inited) return;
   if (!$('lab-list')) return;
@@ -346,7 +352,7 @@ async function sendRequest() {
     if (!res || !res.success) throw new Error(res && res.error);
     renderResponse(res.data);
   } catch (e) {
-    setStatus('请求失败：' + (e.message || '未知错误'), 'bad');
+    setStatus(failText(e, '请求失败'), 'bad');
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -455,7 +461,7 @@ async function submitFlag() {
         `<div class="lab-lesson"><strong>目标</strong><p>${esc(d.objective || '')}</p></div>`;
     }
   } catch (e) {
-    setStatus('提交失败：' + (e.message || '未知错误'), 'bad');
+    setStatus(failText(e, '提交失败'), 'bad');
   }
 }
 
@@ -482,7 +488,7 @@ async function nextHint() {
       : `提示已全部展开（${d.level}/${d.total}）`;
     $('lab-hint-btn').disabled = !d.has_more;
   } catch (e) {
-    setStatus('提示加载失败：' + (e.message || '未知错误'), 'bad');
+    setStatus(failText(e, '提示加载失败'), 'bad');
   }
 }
 
@@ -495,7 +501,7 @@ async function resetTarget() {
     selectChallenge(_current);
     setStatus('靶站已重置，可以重新打。');
   } catch (e) {
-    setStatus('重置失败：' + (e.message || '未知错误'), 'bad');
+    setStatus(failText(e, '重置失败'), 'bad');
   }
 }
 

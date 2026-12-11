@@ -1,6 +1,6 @@
 // ========== Fix Tickets (store + service layer) ==========
 import { escapeHtml, safeSetHtml, safeSetDisplay, copyToClipboard, isPaymentRequired, paymentRequiredMessage } from '../utils.js';
-import { showToast } from '../components/Toast.js';
+import { showToast, showActionError } from '../components/Toast.js';
 import { isLoggedIn, apiGet, isAuthExpired } from '../api.js';
 import { appStore } from '../store.js';
 import * as ticketService from '../services/ticketService.js';
@@ -402,7 +402,7 @@ export function batchUpdateTickets(status) {
     showToast('已批量更新 ' + ids.length + ' 个工单', 'success');
     return loadTickets();
   }).catch(function (e) {
-    showToast('批量更新失败: ' + e.message, 'error');
+    showActionError(e, '批量更新失败: ' + e.message);
   });
 }
 
@@ -414,7 +414,7 @@ export function batchDeleteTickets() {
     showToast('已批量删除 ' + ids.length + ' 个工单', 'success');
     return loadTickets();
   }).catch(function (e) {
-    showToast('批量删除失败: ' + e.message, 'error');
+    showActionError(e, '批量删除失败: ' + e.message);
   });
 }
 
@@ -441,7 +441,7 @@ export function updateTicketStatus(id, status) {
     showToast('状态已更新', 'success');
     return loadTickets().then(function () { showTicketDetail(id); });
   }).catch(function (e) {
-    showToast('更新失败: ' + e.message, 'error');
+    showActionError(e, '更新失败: ' + e.message);
   });
 }
 
@@ -453,7 +453,7 @@ export function deleteTicket(id) {
     if (panel) panel.innerHTML = '<div class="ticket-detail-empty">选择左侧工单查看详情</div>';
     return loadTickets();
   }).catch(function (e) {
-    showToast('删除失败: ' + e.message, 'error');
+    showActionError(e, '删除失败: ' + e.message);
   });
 }
 
@@ -465,7 +465,7 @@ export function editTicketNotes(id) {
     showToast('备注已保存', 'success');
     return loadTickets().then(function () { showTicketDetail(id); });
   }).catch(function (e) {
-    showToast('保存失败: ' + e.message, 'error');
+    showActionError(e, '保存失败: ' + e.message);
   });
 }
 
@@ -480,7 +480,7 @@ export function editTicketOwner(id) {
     showToast('负责人已更新', 'success');
     return loadTickets().then(function () { showTicketDetail(id); });
   }).catch(function (e) {
-    showToast('更新失败: ' + e.message, 'error');
+    showActionError(e, '更新失败: ' + e.message);
   });
 }
 
@@ -500,7 +500,7 @@ export function editTicketCollaborators(id) {
     showToast('协同分派已更新', 'success');
     return loadTickets().then(function () { showTicketDetail(id); });
   }).catch(function (e) {
-    showToast('更新失败: ' + e.message, 'error');
+    showActionError(e, '更新失败: ' + e.message);
   });
 }
 
@@ -558,8 +558,8 @@ export function exportTicketDetail(id) {
       setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
       showToast('工单导出已开始', 'success');
     });
-  }).catch(function () {
-    showToast('导出失败', 'error');
+  }).catch(function (e) {
+    showActionError(e, '导出失败');
   });
 }
 
@@ -658,7 +658,7 @@ export function verifyTicket(id) {
       showToast('验证失败：' + (data && data.error ? data.error : '未知错误'), 'error');
     }
   }).catch(function (e) {
-    showToast('验证请求失败', 'error');
+    showActionError(e, '验证请求失败');
   }).finally(function () {
     if (btn) {
       btn.textContent = '复测验证';

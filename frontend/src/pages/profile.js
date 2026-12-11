@@ -64,7 +64,7 @@ import {
   saveNotificationSettings
 } from '../components/NotificationSettings.js';
 
-import { showToast } from '../components/Toast.js';
+import { showToast, showActionError } from '../components/Toast.js';
 
 // 兼容 main.js 暴露到 window 的全局辅助函数
 const navigateTo = (...args) => typeof window.navigateTo === 'function' && window.navigateTo(...args);
@@ -425,7 +425,7 @@ document.addEventListener('click', function(event) {
   if (!button) return;
   let action = button.dataset.taskAction;
   let fn = action === 'pause' ? pauseScanTask : (action === 'resume' ? resumeScanTask : (action === 'retry' ? retryScanTask : cancelScanTask));
-  fn(button.dataset.taskId).then(loadScanTasks).catch(function(error) { showToast(error.message || '任务操作失败'); });
+  fn(button.dataset.taskId).then(loadScanTasks).catch(function(error) { showActionError(error, error.message || '任务操作失败'); });
 });
 
 function loadAdminLogs() {
@@ -539,7 +539,7 @@ function downloadAdminLogs() {
     link.remove();
     setTimeout(function() { URL.revokeObjectURL(link.href); }, 0);
     showToast('日志导出已开始');
-  }).catch(function(error) { showToast(error.message || '日志导出失败', 'error'); });
+  }).catch(function(error) { showActionError(error, error.message || '日志导出失败'); });
 }
 
 document.addEventListener('click', function(event) {
@@ -550,7 +550,7 @@ document.addEventListener('click', function(event) {
   if (activeButton && confirm('确认修改该账号状态吗？')) {
     adminUpdateUser(activeButton.dataset.adminUserActive, { is_active: activeButton.dataset.nextActive === '1' })
       .then(function(result) { if (!result.success) throw new Error(result.message || '操作失败'); showToast('账号状态已更新'); loadAdminLogs(); })
-      .catch(function(error) { showToast(error.message || '操作失败', 'error'); });
+      .catch(function(error) { showActionError(error, error.message || '操作失败'); });
   }
 });
 
@@ -560,7 +560,7 @@ document.addEventListener('change', function(event) {
     if (!confirm('确认将该用户角色调整为 ' + select.value + ' 吗？')) { loadAdminLogs(); return; }
     adminUpdateUser(select.dataset.adminSystemRole, { system_role: select.value })
       .then(function(result) { if (!result.success) throw new Error(result.message || '操作失败'); showToast('用户角色已更新'); loadAdminLogs(); })
-      .catch(function(error) { showToast(error.message || '操作失败', 'error'); loadAdminLogs(); });
+      .catch(function(error) { showActionError(error, error.message || '操作失败'); loadAdminLogs(); });
   }
 });
 

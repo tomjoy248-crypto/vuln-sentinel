@@ -25,7 +25,7 @@ export function loadNotificationSettings() {
     fillForm(data);
   }).catch(function (e) {
     if (isAuthExpired(e)) return;
-    showToast('读取通知设置失败: ' + (e.message || '网络错误'), 'error');
+    showToast(isAuthExpired(e) ? '登录后可查看通知设置' : '读取通知设置失败: ' + (e.message || '网络错误'), isAuthExpired(e) ? 'warn' : 'error');
   });
 }
 

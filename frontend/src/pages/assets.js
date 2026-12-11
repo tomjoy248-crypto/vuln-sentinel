@@ -9,7 +9,7 @@ import {
   escapeAttr
 } from '../utils.js';
 
-import { showToast } from '../components/Toast.js';
+import { showToast, showActionError } from '../components/Toast.js';
 
 import {
   authFetch,
@@ -138,7 +138,7 @@ export function createTeam() {
       } else {
         showToast('创建失败: ' + JSON.stringify(data), 'error');
       }
-    }).catch(function(e) { showToast('创建失败: ' + e.message, 'error'); });
+    }).catch(function(e) { showActionError(e, '创建失败: ' + e.message); });
 }
 
 export function addAsset() {
@@ -163,6 +163,7 @@ export function addAsset() {
       if (errEl) { errEl.textContent = msg; errEl.style.display = 'block'; }
     }
   }).catch(function(e) {
+    if (isAuthExpired(e)) { showActionError(e); return; }
     if (errEl) { errEl.textContent = '添加失败: ' + e.message; errEl.style.display = 'block'; }
   });
 }
@@ -186,7 +187,7 @@ export function editAsset(assetId) {
       showToast(extractError(data) || '更新失败', 'error');
     }
   }).catch(function(e) {
-    showToast('更新失败: ' + e.message, 'error');
+    showActionError(e, '更新失败: ' + e.message);
   });
 }
 
@@ -200,7 +201,7 @@ export function deleteAsset(assetId) {
       showToast(extractError(data) || '删除失败', 'error');
     }
   }).catch(function(e) {
-    showToast('删除失败: ' + e.message, 'error');
+    showActionError(e, '删除失败: ' + e.message);
   });
 }
 
