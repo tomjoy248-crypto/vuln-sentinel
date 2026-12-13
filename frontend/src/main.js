@@ -858,22 +858,22 @@ function renderEvolution(d) {
     { k: '平均分', v: learning.avg_score || '-' },
     { k: '最高分', v: learning.best_score || '-' },
     { k: '预测下次', v: predicted || '-' }
-  ], () => showEvolutionDetail('learning'));
+  ], 'learning');
   html += evoCard('主动监控', '', '#c75450', [
     { k: '监控项', v: monitoring.monitors_count || 0 },
     { k: '未读告警', v: monitoring.unread_alerts || 0 },
     { k: '状态', v: monitoring.monitors_count ? '运行中' : '未启用' }
-  ], () => showEvolutionDetail('monitoring'));
+  ], 'monitoring');
   html += evoCard('安全顾问', '', '#4b6eaf', [
     { k: '会话记忆', v: '已启用' },
     { k: '建议数', v: recs.length },
     { k: '响应', v: '实时' }
-  ], () => showEvolutionDetail('ai'));
+  ], 'ai');
   html += evoCard('团队协作', '', '#73c990', [
     { k: '加入团队', v: team.teams_count || 0 },
     { k: '评论', v: '可发起' },
     { k: '状态', v: team.teams_count ? '已加入' : '未加入' }
-  ], () => showEvolutionDetail('team'));
+  ], 'team');
   html += '</div>';
 
   // 趋势 + 持续问题 + 建议
@@ -940,8 +940,11 @@ function renderEvolution(d) {
   c.innerHTML = html;
 }
 
-function evoCard(title, icon, color, items, onClick) {
-  let html = '<div class="evo-card" style="border-top:2px solid ' + color + '" onclick="(' + onClick.toString() + ')()">';
+function evoCard(title, icon, color, items, detail) {
+  // 用全局函数名 + 参数，而不是把闭包 toString 塞进 onclick：
+  // 压缩后闭包里的 showEvolutionDetail 会变成 Kt，内联处理器在全局求值直接报错。
+  let html = '<div class="evo-card" style="border-top:2px solid ' + color + '"'
+    + ' onclick="showEvolutionDetail(\'' + detail + '\')">';
   html += '  <div class="evo-card-head"><span class="evo-card-icon" style="background:#313335;color:' + color + '">' + icon + '</span><span class="evo-card-title">' + title + '</span></div>';
   html += '  <div class="evo-card-items">';
   items.forEach(function(it) {
@@ -2351,6 +2354,7 @@ runWhenDomReady(function() {
   window.aiSend = aiSend;
   window.aiAsk = aiAsk;
   window.createTeam = createTeam;
+window.showEvolutionDetail = showEvolutionDetail;
   window.markAlertRead = markAlertRead;
   window.loadEvolution = loadEvolution;
   // loadTrendChart 实际实现在 pages/home.js 中
