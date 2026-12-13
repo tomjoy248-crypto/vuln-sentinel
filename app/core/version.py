@@ -13,9 +13,9 @@
 
 from __future__ import annotations
 
-VERSION = "12.6.18"
+VERSION = "12.6.19"
 
 #: 发行/构建日期，随版本 bump 一并更新。
-BUILD_TIME = "2026-12-10"
+BUILD_TIME = "2026-12-14"
 
 __all__ = ["VERSION", "BUILD_TIME"]

@@ -279,6 +279,19 @@ box-shadow:none;
 overflow-y: auto;
 -webkit-overflow-scrolling: touch;
 }
+.nav-brand {
+display: flex;
+align-items: center;
+justify-content: center;
+height: 52px;
+margin: 0 0 6px;
+flex: none;
+}
+.nav-brand svg {
+width: 34px;
+height: 34px;
+display: block;
+}
 .nav-item {
 display: flex;
 flex-direction: column;
@@ -2997,7 +3010,8 @@ color: #bbbbbb;
 
 .home-hero { margin-top: 8px; min-height: 0; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; text-align: left; background: #3c3f41; border: 1px solid #555555; padding: 16px 20px; }
 .home-hero-top { display:flex; align-items:center; gap:10px; align-self:flex-start; margin-bottom: 8px; }
-.home-brand-dot { width: 36px; height: 36px; border-radius: 50%; background: linear-gradient(135deg, #c75450, #73c990); }
+.home-brand-dot { width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; flex: none; }
+.home-brand-dot svg { width: 40px; height: 40px; display: block; flex: none; filter: drop-shadow(0 0 12px rgba(61,220,151,0.22)); }
 .home-brand-title { font-size: 18px; letter-spacing: .3px; color: #fff; font-weight: 600; }
 .home-hero-title { margin: 0 0 4px; font-size: 21px; font-weight: 600; color: #bbbbbb; letter-spacing: .2px; font-family: "JetBrains Mono", "Consolas", "Monaco", "Courier New", monospace; }
 .home-hero-version { color: #808080; font-size: 12px; margin-bottom: 10px; }

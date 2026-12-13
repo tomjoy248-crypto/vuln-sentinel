@@ -151,7 +151,7 @@ export const APP_TEMPLATE = `</head>
   <div class="home-hero card fade-in-up">
 
     <div class="home-hero-top">
-      <div class="home-brand-dot"></div>
+      <div class="home-brand-dot"><svg viewBox="0 0 512 512" aria-hidden="true" focusable="false"><defs><linearGradient id="vsHeroGrad" x1="0.12" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#6FF5BE"/><stop offset=".5" stop-color="#3DDC97"/><stop offset="1" stop-color="#2FA8E0"/></linearGradient><mask id="vsHeroMask"><rect width="512" height="512" fill="#fff"/><circle cx="332" cy="184" r="27" fill="#000"/></mask></defs><path d="M180 184 L256 350 L332 184" fill="none" stroke="url(#vsHeroGrad)" stroke-width="62" stroke-linecap="round" stroke-linejoin="round" mask="url(#vsHeroMask)"/><circle cx="332" cy="184" r="20" fill="#FF4D4F"/></svg></div>
       <div class="home-brand-title">Vuln Sentinel</div>
     </div>
 
@@ -2174,6 +2174,12 @@ export const APP_TEMPLATE = `</head>
 </div>
 
 <nav class="bottom-nav">
+
+  <div class="nav-brand" title="Vuln Sentinel">
+
+    <svg viewBox="0 0 512 512" aria-hidden="true" focusable="false"><defs><linearGradient id="vsNavGrad" x1="0.12" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#6FF5BE"/><stop offset=".5" stop-color="#3DDC97"/><stop offset="1" stop-color="#2FA8E0"/></linearGradient><mask id="vsNavMask"><rect width="512" height="512" fill="#fff"/><circle cx="332" cy="184" r="27" fill="#000"/></mask></defs><path d="M180 184 L256 350 L332 184" fill="none" stroke="url(#vsNavGrad)" stroke-width="62" stroke-linecap="round" stroke-linejoin="round" mask="url(#vsNavMask)"/><circle cx="332" cy="184" r="20" fill="#FF4D4F"/></svg>
+
+  </div>
 
   <button class="nav-item active" data-page="home" onclick="navigateTo('home')">
 
