@@ -79,7 +79,10 @@ export function markAllAlertsRead() {
           .then(function() { done++; if (done >= unread.length) { loadAlerts(); updateAlertBadge(); showToast('已全部标记为已读'); } })
           .catch(function(e) { showActionError(e, '标记已读失败'); });
       });
-    });
+    })
+    // 外层这一句不能省：token 过期时第一个 GET 就抛，没有 catch 就是一条
+    // 未处理的 Promise 拒绝——用户点了「全部已读」什么反应都没有。
+    .catch(function(e) { showActionError(e, '标记已读失败'); });
 }
 
 export function updateAlertBadge() {
