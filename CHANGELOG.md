@@ -24,6 +24,17 @@
 
 - 新增 `frontend/src/brand-logo.test.js` 3 例做源码守卫：占位圆点不许被改回、两处 mark 必须用各自的
   渐变/遮罩 id（同文档 id 重名会让第二处引用到第一处的定义）、图标资源齐全且 ico 大于 20 KB
+- 前端 `164 passed`（17 个测试文件全绿）；CI 49137068455 全绿；发布 49137088036 全绿
+- 安装包 50,713,477 B，SHA256 `0A2478F4DF94DEA0BDE3127CC75C5783DA64A41544AA960E14A87DB181A9C174`
+- 装包真机核对：窗口内 `.nav-brand` 与 `.home-brand-dot` 两处 logo 均在位（内联 SVG 实例数 2），
+  从 exe 资源段提取出的图标为新的 V + 红点，不是旧盾牌；桌面端未出现「安装为桌面应用」横幅
+  （该提示有 `window.__TAURI_INTERNALS__` 判断，只在浏览器访问时出现）
+- 复跑 33 项 401 真机矩阵：**26 OK / 0 FAIL / 10 SKIP**，与 12.6.18 持平，改模板未引入回归
+- 顺带补上 `favicon.svg`：`index.html` 里 `<link rel="icon" href="/favicon.svg">` 之前一直 404
+- manifest 的 512 图标原先一条写 `any maskable` 但图标是圆角透明角，Android 裁圆会漏底；
+  拆成 `any` + 独立的满铺 `icon-maskable-512.png`（四角 alpha=255）
+- 品牌源文件入库到 `brand/`（三个 SVG + 说明），再生成脚本 `scripts/build_brand_icons.py`
+  可重复执行且产物字节一致
 
 ## [12.6.18] - 2026-12-13
 
