@@ -1,19 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-<defs>
-  <linearGradient id="vsBg2" x1="0" y1="0" x2="1" y2="1">
-    <stop offset="0" stop-color="#0A1424"/><stop offset="1" stop-color="#182A44"/>
-  </linearGradient>
-  <linearGradient id="vsV" x1="0.12" y1="0" x2="0.9" y2="1">
-    <stop offset="0" stop-color="#6FF5BE"/>
-    <stop offset="0.5" stop-color="#3DDC97"/>
-    <stop offset="1" stop-color="#2FA8E0"/>
-  </linearGradient>
-  <linearGradient id="vsGloss" x1="0" y1="0" x2="0" y2="1">
-    <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.10"/>
-    <stop offset="0.45" stop-color="#FFFFFF" stop-opacity="0"/>
-  </linearGradient>
-</defs><path d="M180 184 L256 350 L332 184" fill="none" stroke="url(#vsV)" stroke-width="62"
-      stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="332" cy="184" r="20" fill="#FF4D4F" stroke="#0A1424" stroke-width="7"/>
-<circle cx="332" cy="184" r="13" fill="#FF5C5E" opacity="0.0"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="vsBS" x1=".15" y1="0" x2=".6" y2="1">
+      <stop offset="0" stop-color="#6D91D2"/><stop offset="1" stop-color="#3F63A6"/>
+    </linearGradient>
+    <linearGradient id="vsBV" x1="0" y1="0" x2=".3" y2="1">
+      <stop offset="0" stop-color="#8FDCA8"/><stop offset="1" stop-color="#5CBB7C"/>
+    </linearGradient>
+  </defs>
+  <path d="M256 37 L393 185 L393 357 L256 475 L119 357 L119 185 Z" fill="#121C30"
+        stroke="url(#vsBS)" stroke-width="46" stroke-linejoin="round"/>
+  <path d="M188 188 L256 333 L325 188" fill="none" stroke="url(#vsBV)" stroke-width="74"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="226" cy="226" r="16" fill="#FFFFFF"/>
+  <circle cx="286" cy="226" r="16" fill="#FFFFFF"/>
 </svg>

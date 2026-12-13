@@ -151,7 +151,7 @@ export const APP_TEMPLATE = `</head>
   <div class="home-hero card fade-in-up">
 
     <div class="home-hero-top">
-      <div class="home-brand-dot"><svg viewBox="0 0 512 512" aria-hidden="true" focusable="false"><defs><linearGradient id="vsHeroGrad" x1="0.12" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#6FF5BE"/><stop offset=".5" stop-color="#3DDC97"/><stop offset="1" stop-color="#2FA8E0"/></linearGradient><mask id="vsHeroMask"><rect width="512" height="512" fill="#fff"/><circle cx="332" cy="184" r="27" fill="#000"/></mask></defs><path d="M180 184 L256 350 L332 184" fill="none" stroke="url(#vsHeroGrad)" stroke-width="62" stroke-linecap="round" stroke-linejoin="round" mask="url(#vsHeroMask)"/><circle cx="332" cy="184" r="20" fill="#FF4D4F"/></svg></div>
+      <div class="home-brand-dot"><svg viewBox="0 0 512 512" aria-hidden="true" focusable="false"><defs><linearGradient id="vsHeroS" x1=".15" y1="0" x2=".6" y2="1"><stop offset="0" stop-color="#6D91D2"/><stop offset="1" stop-color="#3F63A6"/></linearGradient><linearGradient id="vsHeroV" x1="0" y1="0" x2=".3" y2="1"><stop offset="0" stop-color="#8FDCA8"/><stop offset="1" stop-color="#5CBB7C"/></linearGradient></defs><path d="M256 37 L393 185 L393 357 L256 475 L119 357 L119 185 Z" fill="#121C30" stroke="url(#vsHeroS)" stroke-width="46" stroke-linejoin="round"/><path d="M188 188 L256 333 L325 188" fill="none" stroke="url(#vsHeroV)" stroke-width="74" stroke-linecap="round" stroke-linejoin="round"/><circle cx="226" cy="226" r="16" fill="#FFFFFF"/><circle cx="286" cy="226" r="16" fill="#FFFFFF"/></svg></div>
       <div class="home-brand-title">Vuln Sentinel</div>
     </div>
 
@@ -2177,7 +2177,7 @@ export const APP_TEMPLATE = `</head>
 
   <div class="nav-brand" title="Vuln Sentinel">
 
-    <svg viewBox="0 0 512 512" aria-hidden="true" focusable="false"><defs><linearGradient id="vsNavGrad" x1="0.12" y1="0" x2="0.9" y2="1"><stop offset="0" stop-color="#6FF5BE"/><stop offset=".5" stop-color="#3DDC97"/><stop offset="1" stop-color="#2FA8E0"/></linearGradient><mask id="vsNavMask"><rect width="512" height="512" fill="#fff"/><circle cx="332" cy="184" r="27" fill="#000"/></mask></defs><path d="M180 184 L256 350 L332 184" fill="none" stroke="url(#vsNavGrad)" stroke-width="62" stroke-linecap="round" stroke-linejoin="round" mask="url(#vsNavMask)"/><circle cx="332" cy="184" r="20" fill="#FF4D4F"/></svg>
+    <svg viewBox="0 0 512 512" aria-hidden="true" focusable="false"><defs><linearGradient id="vsNavS" x1=".15" y1="0" x2=".6" y2="1"><stop offset="0" stop-color="#6D91D2"/><stop offset="1" stop-color="#3F63A6"/></linearGradient><linearGradient id="vsNavV" x1="0" y1="0" x2=".3" y2="1"><stop offset="0" stop-color="#8FDCA8"/><stop offset="1" stop-color="#5CBB7C"/></linearGradient></defs><path d="M256 37 L393 185 L393 357 L256 475 L119 357 L119 185 Z" fill="#121C30" stroke="url(#vsNavS)" stroke-width="46" stroke-linejoin="round"/><path d="M188 188 L256 333 L325 188" fill="none" stroke="url(#vsNavV)" stroke-width="74" stroke-linecap="round" stroke-linejoin="round"/><circle cx="226" cy="226" r="16" fill="#FFFFFF"/><circle cx="286" cy="226" r="16" fill="#FFFFFF"/></svg>
 
   </div>
 

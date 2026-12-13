@@ -1,21 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
-<defs>
-  <linearGradient id="vsBg" x1="0" y1="0" x2="1" y2="1">
-    <stop offset="0" stop-color="#0A1424"/><stop offset="1" stop-color="#182A44"/>
-  </linearGradient>
-  <linearGradient id="vsV" x1="0.12" y1="0" x2="0.9" y2="1">
-    <stop offset="0" stop-color="#6FF5BE"/>
-    <stop offset="0.5" stop-color="#3DDC97"/>
-    <stop offset="1" stop-color="#2FA8E0"/>
-  </linearGradient>
-  <linearGradient id="vsGloss" x1="0" y1="0" x2="0" y2="1">
-    <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.10"/>
-    <stop offset="0.45" stop-color="#FFFFFF" stop-opacity="0"/>
-  </linearGradient>
-</defs><rect width="512" height="512" rx="112" fill="url(#vsBg)"/>
-<rect width="512" height="512" rx="112" fill="url(#vsGloss)"/>
-<path d="M180 184 L256 350 L332 184" fill="none" stroke="url(#vsV)" stroke-width="62"
-      stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="332" cy="184" r="20" fill="#FF4D4F" stroke="#0A1424" stroke-width="7"/>
-<circle cx="332" cy="184" r="13" fill="#FF5C5E" opacity="0.0"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#0D182A"/>
+  <path d="M256 56 L380 188 L380 350 L256 458 L132 350 L132 188 Z" fill="#121C30"
+        stroke="#4B6EAF" stroke-width="44" stroke-linejoin="round"/>
+  <path d="M196 200 L256 328 L316 200" fill="none" stroke="#73C990" stroke-width="72"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="232" cy="234" r="15" fill="#FFFFFF"/>
+  <circle cx="280" cy="234" r="15" fill="#FFFFFF"/>
 </svg>

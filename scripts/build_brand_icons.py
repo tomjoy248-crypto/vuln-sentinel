@@ -1,18 +1,20 @@
 # -*- coding: utf-8 -*-
-"""从 brand/logo-app.svg 生成全套应用图标（Tauri + PWA + favicon）。
+"""从 brand/icon-master-512.png 派生全套应用图标（Tauri + PWA + maskable）。
 
-改图标只改 `brand/*.svg`，然后跑这个脚本；不要手改 PNG/ICO。
+改图标只换 `brand/icon-master-512.png`，然后跑这个脚本；不要手改 PNG/ICO。
 
-为什么不直接用一个 512 缩到所有尺寸：
-  16/24/32px 是任务栏、开始菜单、文件列表真正用到的档位，直接 LANCZOS 缩下来
-  红点会糊进 V 的笔画里，所以要单独过一道轻度 UnsharpMask；
-  ICO 也必须把 7 档都塞进去，只给 256 会让系统拿大图缩，边缘发虚。
+为什么用 PNG 母版而不是矢量重绘：
+  这张母版本身就是平涂风格，Lanczos 缩到 32px 时同心环会自然变淡，
+  视觉重心正好留在盾牌上——这正是任务栏里想要的效果。反过来说，
+  把环重绘成实线矢量、再缩到 32px，环会变成一圈灰雾抢掉盾牌。
+
+为什么不只给 256 一档：
+  16/24/32/40/48 分别对应开始菜单小图标、任务栏、资源管理器、Alt+Tab，
+  系统在缺档时会拿大图临场缩，边缘发虚。ICO 里每一档单独给。
 """
 from __future__ import annotations
 
-import os
-import subprocess
-import sys
+import struct
 from pathlib import Path
 
 from PIL import Image, ImageFilter
@@ -21,98 +23,103 @@ ROOT = Path(__file__).resolve().parent.parent
 BRAND = ROOT / "brand"
 ICONS = ROOT / "src-tauri" / "icons"
 PUBLIC = ROOT / "frontend" / "public"
-TMP = ROOT / "build" / "brand-icons"
 
-SIZES = [16, 24, 32, 48, 64, 128, 256, 512]
-# Windows 各自去找自己那一档：任务栏 32、Alt+Tab 与属性页 48/64、大图标 256
-ICO_SIZES = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
+MASTER = BRAND / "icon-master-512.png"
 
-CHROME_CANDIDATES = [
-    os.environ.get("CHROME_PATH"),
-    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-]
+# Windows 各路径各取所需：16 开始菜单小图标、24 任务栏小、32 任务栏、
+# 40 Alt+Tab、48 资源管理器、64 属性页、128/256 大图标。
+ICO_SIZES = [16, 24, 32, 40, 48, 64, 128, 256]
 
 
-def find_browser() -> str:
-    for c in CHROME_CANDIDATES:
-        if c and Path(c).exists():
-            return c
-    raise SystemExit("找不到 Chrome/Edge，请设 CHROME_PATH 环境变量")
+def dib(im: Image.Image) -> bytes:
+    """编码成 ICO 用的 BMP(DIB)：BITMAPINFOHEADER + BGRA 自下而上 + 1bpp AND mask。
 
+    ICO 里内嵌 PNG 虽然 Windows Vista+ 支持，但 16~48px 走在老 shell 路径上
+    有概率退化成默认图标，所以小档一律用 DIB。
+    """
+    w, h = im.size
+    px = im.load()
 
-def rasterize(svg_path: Path, out_png: Path, px: int = 1024) -> Image.Image:
-    """把 SVG 按 px 方形栅格化，保留透明通道。"""
-    svg = svg_path.read_text(encoding="utf-8")
-    svg_big = svg.replace('width="512" height="512"', 'width="%d" height="%d"' % (px, px))
-    html = (
-        '<!doctype html><meta charset="utf-8"><style>'
-        'html,body{margin:0;padding:0;background:transparent;overflow:hidden}'
-        'svg{display:block}</style>' + svg_big
+    xor = bytearray()
+    for y in range(h - 1, -1, -1):
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            xor += bytes((b, g, r, a))
+
+    stride = ((w + 31) // 32) * 4
+    mask = bytearray()
+    for y in range(h - 1, -1, -1):
+        bits = bytearray(stride)
+        for x in range(w):
+            if px[x, y][3] == 0:          # 全透明处标 1，不绘制
+                bits[x // 8] |= 0x80 >> (x % 8)
+        mask += bits
+
+    header = struct.pack(
+        "<IiiHHIIiiII",
+        40, w, h * 2,                     # 高度 ×2：DIB 把 AND mask 算进高度
+        1, 32, 0,
+        len(xor) + len(mask), 0, 0, 0, 0,
     )
-    page = TMP / (out_png.stem + ".html")
-    page.write_text(html, encoding="utf-8")
-    if out_png.exists():
-        out_png.unlink()
-    subprocess.run([
-        find_browser(), "--headless=new", "--disable-gpu", "--hide-scrollbars",
-        "--force-device-scale-factor=1", "--window-size=%d,%d" % (px, px),
-        "--default-background-color=00000000",
-        "--screenshot=%s" % out_png, "file:///%s" % page.as_posix(),
-    ], capture_output=True, timeout=180)
-    if not out_png.exists():
-        raise SystemExit("栅格化失败: %s" % svg_path)
-    return Image.open(out_png).convert("RGBA")
+    return header + bytes(xor) + bytes(mask)
+
+
+def tiers(master: Image.Image) -> dict[int, Image.Image]:
+    """每一档单独缩，小档补一点锐化抵消缩放发灰。"""
+    out = {}
+    for s in ICO_SIZES:
+        im = master.resize((s, s), Image.LANCZOS)
+        if s <= 48:
+            im = im.filter(ImageFilter.UnsharpMask(radius=0.6, percent=55, threshold=1))
+        out[s] = im
+    return out
+
+
+def write_ico(images: dict[int, Image.Image], path: Path) -> None:
+    order = sorted(images)
+    blobs = [dib(images[s]) for s in order]
+    buf = bytearray(struct.pack("<HHH", 0, 1, len(order)))
+    offset = 6 + 16 * len(order)
+    for s, blob in zip(order, blobs):
+        dim = 0 if s >= 256 else s      # 256 在 ICO 目录里写 0
+        buf += struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32, len(blob), offset)
+        offset += len(blob)
+    for blob in blobs:
+        buf += blob
+    path.write_bytes(bytes(buf))
 
 
 def main() -> int:
-    TMP.mkdir(parents=True, exist_ok=True)
-    ICONS.mkdir(parents=True, exist_ok=True)
+    if not MASTER.exists():
+        print("缺母版：%s" % MASTER)
+        return 2
+    master = Image.open(MASTER).convert("RGBA")
+    if master.size != (512, 512):
+        print("母版必须是 512x512，当前 %s" % (master.size,))
+        return 2
 
-    base = rasterize(BRAND / "logo-app.svg", TMP / "app_1024.png")
-    print("栅格化 logo-app.svg ->", base.size)
+    imgs = tiers(master)
+    write_ico(imgs, ICONS / "icon.ico")
+    print("icon.ico %s B 档位 %s" % ((ICONS / "icon.ico").stat().st_size, sorted(imgs)))
 
-    made = {}
-    for s in SIZES:
-        img = base.resize((s, s), Image.LANCZOS)
-        if s <= 32:
-            # 小尺寸单独锐化，不然红点糊在笔画里
-            img = img.filter(ImageFilter.UnsharpMask(radius=0.6, percent=55, threshold=2))
-        img.save(TMP / ("app_%d.png" % s))
-        made[s] = img
+    # Tauri 的 PNG 清单
+    imgs[32].save(ICONS / "32x32.png")
+    imgs[128].save(ICONS / "128x128.png")
+    imgs[256].save(ICONS / "128x128@2x.png")
+    imgs[256].save(ICONS / "256x256.png")
+    master.save(ICONS / "512x512.png")
+    print("tauri png: 32 / 128 / 256 / 256@2x / 512")
 
-    # ---- Tauri：exe / 安装包 / 窗口图标 ----
-    mapping = {
-        "32x32.png": made[32],
-        "128x128.png": made[128],
-        "128x128@2x.png": made[256],
-        "256x256.png": made[256],
-        "512x512.png": made[512],
-    }
-    for name, img in mapping.items():
-        img.save(ICONS / name)
-    made[256].save(ICONS / "icon.ico", format="ICO", sizes=ICO_SIZES)
-    print("写入 src-tauri/icons:", ", ".join(list(mapping) + ["icon.ico"]))
-
-    # ---- PWA ----
-    base.resize((192, 192), Image.LANCZOS).save(PUBLIC / "icon-192x192.png")
-    made[512].save(PUBLIC / "icon-512x512.png")
-
-    # maskable 必须满铺：四角不透明，裁圆/裁水滴都不漏角
-    maskable = rasterize(BRAND / "logo-maskable.svg", TMP / "maskable_1024.png")
-    for xy in [(0, 0), (maskable.width - 1, 0), (0, maskable.height - 1), (maskable.width - 1, maskable.height - 1)]:
-        if maskable.getpixel(xy)[3] != 255:
-            raise SystemExit("logo-maskable.svg 的 %s 角是透明的，会被裁出缺口" % (xy,))
-    maskable.resize((512, 512), Image.LANCZOS).save(PUBLIC / "icon-maskable-512.png")
-    print("写入 frontend/public: icon-192x192 / icon-512x512 / icon-maskable-512 / favicon.svg")
-
-    # 标签页图标用带底版本，深色浅色标签栏都亮得起来
-    (PUBLIC / "favicon.svg").write_text((BRAND / "logo-app.svg").read_text(encoding="utf-8"),
-                                        encoding="utf-8")
-    print("完成。记得把 static/ 同步一遍：npm run build --prefix frontend，再镜像 dist 到 static")
+    # PWA：母版是满铺方底，四角 alpha=255，同图即可当 maskable
+    master.resize((192, 192), Image.LANCZOS).save(PUBLIC / "icon-192x192.png")
+    master.resize((512, 512), Image.LANCZOS).save(PUBLIC / "icon-512x512.png")
+    master.save(PUBLIC / "icon-maskable-512.png")
+    corners = [master.getpixel(p)[3] for p in ((0, 0), (511, 0), (0, 511), (511, 511))]
+    if min(corners) != 255:
+        print("警告：母版四角不是完全不透明 %s，maskable 裁圆会漏底" % corners)
+    print("pwa: 192 / 512 / maskable-512（四角 alpha=%s）" % corners)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())
