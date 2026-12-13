@@ -1,5 +1,69 @@
 # 更新日志
 
+## [12.6.18] - 2026-12-13
+
+### 修复 - 进化中心 4 张卡片点不动（生产构建才失效）
+
+`evoCard()` 原先把闭包 `toString()` 塞进 `onclick`，靠 `(()=>showEvolutionDetail('team'))()` 自执行。
+开发态能点，`vite build` 后模块内符号被改名（`showEvolutionDetail` → `Kt`），内联处理器在**全局作用域**求值，
+`typeof window.Kt === 'undefined'`，点了就是一条 `ReferenceError`，页面上没有任何反应。
+
+改为全局函数名 + 参数：`onclick="showEvolutionDetail('team')"`，并显式 `window.showEvolutionDetail = showEvolutionDetail`。
+新增 `frontend/src/pages/evolution-inline.test.js` 做源码守卫：出现 `onClick.toString()` / `onclick="(' +` 即失败，
+同时要求 `onclick="showEvolutionDetail(` 与 `window.showEvolutionDetail = showEvolutionDetail` 存在。
+
+### 验收
+
+- 前端 `161 passed`（16 个测试文件全绿）；契约审计 165 路由 / 90 调用点，仅 1 条既有 INFO
+- CI 49120896479 全绿；发布 49121956740 全绿
+- 安装包 50,516,834 B，SHA256 `B0DEA8DE9A83D29543EDC6255C1A755F30F79766E769C913E274EF1CB00F464A`
+- 装包复跑 33 项真机矩阵：**26 OK / 0 FAIL / 10 SKIP**，上一版唯一 FAIL「资产/创建团队」转 OK
+
+
+## [12.6.17] - 2026-12-13
+
+### 修复 - 「全部已读」在登录过期时没有任何反应
+
+`apiLoadAlerts()` 只有 `.then`，没有 `.catch`。token 过期时第一个 `GET /api/alerts` 就抛，
+`unread.forEach(...)` 那段（含 `markAllAlertsRead` 的调用）根本没执行；因为是 Promise 链最外层没有兜底，
+界面上表现为「点了按钮，什么都不发生」，控制台留一条未处理的拒绝。
+
+补 `.catch(function (e) { showActionError(e, '标记已读失败'); })`，401 走统一口径「登录已过期，请重新登录后再操作」。
+
+### 验收
+
+- 新增 `frontend/src/components/AlertPanel.test.js` 2 例：401 时提示登录过期、真失败照实报「标记已读失败」
+- 前端 `159 passed`；CI 49116441197 全绿；发布 49117311163 全绿
+- 安装包 50,513,077 B，SHA256 `CB79DCAE48DEF6673C9E6E116223AA6ED85A09070B71CAFB53DA7559046883B4`
+- 装 12.6.17 跑 33 项矩阵：24 OK / 2 FAIL / 10 SKIP。两个 FAIL 都不是 401 接线问题：
+  一个是团队卡片（已由 12.6.18 修），一个是审计导出没拿到前置的审计结果（脚本等审计完成时会正常跑）
+
+
+## [12.6.16] - 2026-12-13
+
+### 修复 - CORS 缺 PATCH/PUT，资产编辑与工单改状态「无法连接扫描服务」
+
+桌面端页面在 `http://tauri.localhost`，API 在 `http://127.0.0.1:8011`，属跨源请求，`PATCH` / `PUT`
+必须先过预检。`CORSMiddleware` 的 `allow_methods` 里只有 `GET/POST/DELETE/OPTIONS`，
+预检被拒 → `fetch` 3ms 就 `Failed to fetch` → 再被 `authFetch` 的 25 秒连接重试预算一路拖，
+最后弹「无法连接扫描服务（已等待 25 秒）」。用户会以为是网络或服务挂了，实际是方法没放行。
+
+受影响的是所有 PATCH 动作：资产编辑、工单改状态 / 改备注 / 改负责人 / 改协同。改为
+`allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]`，新增
+`tests/test_main.py::test_cors_allows_patch_and_put` 遍历 `app.user_middleware` 断言两者都在列。
+
+### 修复 - 通知设置读取 401 静默
+
+`catch` 里先写了 `if (isAuthExpired(e)) return;`，把后面那个三元 401 分支变成了死代码，
+过期时界面一片空白。改为 401 明确提示「登录后可查看通知设置」，真失败才报「读取通知设置失败」。
+
+### 验收
+
+- 新增 `frontend/src/components/NotificationSettings.test.js` 2 例（注意 `loadNotificationSettings()` 不返回 Promise，需等一拍再断言）
+- 前端 `157 passed`；CI 49113150567 全绿；发布 49114188334 全绿
+- 安装包 50,512,200 B，SHA256 `DF5810EF4E06239ABAB7FCFCCFF5DAAA85C74910C9DBE304EC9B212803A4081C`
+
+
 ## [12.6.15] - 2026-12-11
 
 ### 修复 - POST 的 401 被吞掉，动作类提示根本没机会出现

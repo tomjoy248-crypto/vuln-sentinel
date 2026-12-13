@@ -1,6 +1,6 @@
 ﻿# Vuln Sentinel 当前状态
 
-> 更新时间：2026-12-11
+> 更新时间：2026-12-13
 >
 > 这个页面用于让 GitHub 访问者快速判断：软件现在能做什么、还不稳定什么、下一步该看哪里。
 
@@ -9,6 +9,12 @@
 Vuln Sentinel 已经不是纯原型，当前更接近“可演示、可内测、可小范围交付”的工作台版本；当前重点是保证结果可信、压误报和保持可用。
 
 ## 最近自动化验收
+
+- 2026-12-13：v12.6.18 修掉进化中心 4 张卡片点了没反应——只在生产构建里出现。`evoCard()` 原先靠 `onClick.toString()` 把闭包塞进内联 `onclick` 自执行，开发态能点；`vite build` 后模块内符号被改名（`showEvolutionDetail` → `Kt`），内联处理器在全局作用域求值，`typeof window.Kt === 'undefined'`，点了就是一条 `ReferenceError`。改为全局函数名 + 参数（`onclick="showEvolutionDetail('team')"`）并显式挂 `window`，新增 `pages/evolution-inline.test.js` 源码守卫（出现 `onClick.toString()` 即失败，同时要求两处正确写法存在）。前端 `161 passed`；审计 165 路由 / 90 调用点、仅 1 条既有 INFO。已发布：CI 49120896479、发布 49121956740 全绿；安装包 50,516,834 B，SHA256 `B0DEA8DE9A83D29543EDC6255C1A755F30F79766E769C913E274EF1CB00F464A`；装包复跑 33 项真机矩阵得 **26 OK / 0 FAIL / 10 SKIP**，上一版唯一 FAIL「资产/创建团队」转 OK。10 项 SKIP 分三类且都不是 401 接线问题：① 结果页 6 项 + 首页复测扫描 1 项要先有一次产出 finding 的扫描，而本机打包版出网被环境挡住（同一个 `fetch_headers` 在源码里 0.4 秒拿到 200，打包版对域名 / 公网 IP / quick 深度三种目标一律 90 秒超时；系统代理 7897、沙箱代理 40441、直连 TLS 与防火墙放行规则逐一验证过，均不是原因）；② 管理员 2 项，demo 账号不是管理员，界面无入口；③ 个人中心任务 1 项，没有异步扫描任务。
+
+- 2026-12-13：v12.6.17 修掉「全部已读」在登录过期时毫无反应。`apiLoadAlerts()` 只有 `.then`，token 过期时第一个 `GET /api/alerts` 就抛，`unread.forEach` 那段（含 `markAllAlertsRead`）根本没执行，最外层又没有兜底，界面上就是「点了按钮什么都不发生」+ 一条未处理的拒绝。补 `.catch(e => showActionError(e, '标记已读失败'))`，401 走统一口径。新增 `components/AlertPanel.test.js` 2 例。前端 `159 passed`；CI 49116441197、发布 49117311163 全绿；安装包 50,513,077 B，SHA256 `CB79DCAE48DEF6673C9E6E116223AA6ED85A09070B71CAFB53DA7559046883B4`。装 12.6.17 跑矩阵 24 OK / 2 FAIL / 10 SKIP，两个 FAIL 都不是 401 接线（团队卡片已由 12.6.18 修；审计导出是前置审计结果没等到）。
+
+- 2026-12-13：v12.6.16 修掉一组「看起来像网络故障」的桌面端问题。根因是 CORS：页面在 `http://tauri.localhost`、API 在 `http://127.0.0.1:8011`，跨源请求的 `PATCH`/`PUT` 要先过预检，而 `allow_methods` 里没有这两个方法 → 预检被拒 → `fetch` 3ms 就 `Failed to fetch` → 再被 `authFetch` 的 25 秒连接重试预算拖成「无法连接扫描服务（已等待 25 秒）」。影响全部 PATCH 动作：资产编辑、工单改状态 / 改备注 / 改负责人 / 改协同。补 `PUT`/`PATCH` 并新增 `test_cors_allows_patch_and_put`（遍历 `app.user_middleware` 断言）。同时修掉通知设置 401 静默——`catch` 里先 `if (isAuthExpired(e)) return;` 把后面的三元 401 分支写成死代码。前端 `157 passed`；CI 49113150567、发布 49114188334 全绿；安装包 50,512,200 B，SHA256 `DF5810EF4E06239ABAB7FCFCCFF5DAAA85C74910C9DBE304EC9B212803A4081C`。
 
 - 2026-12-11：v12.6.15 修掉 v12.6.14 里那批改动的**失效问题**——问题不在判据，在请求层。12.6.14 把 15 个文件、33 个动作点的 `catch` 全接上了 `showActionError`，装机冒烟才发现 POST 路径根本不进 `catch`：`apiPost` 一直带 `skipAuthExpiry: true`，401 被当成普通响应体返回 `{success:false, error:'请先登录（UNAUTHORIZED）'}`，各页 `else` 分支把它写成「失败：请先登录」。GET/PATCH/DELETE 都抛，只有 POST 例外，所以「页面加载修好了、点按钮没修好」。修法：`apiPost(url, body, options)` 默认与其余动词一致，401 抛带 `authExpired` 的错误并清 token；只有登录类接口（login/register/重置密码/重发验证/验证邮箱，401 意为「账号密码错」）与 AI 顾问（聊天流里自己分 401/403/429）显式 `skipAuthExpiry`。顺带补三处：主扫描 `.catch` 把 401 讲成「扫描服务连接失败」改为「登录已过期，请重新登录后再扫描」；告警「标记已读/全部已读」只有 `then` 没有 `catch`（401 变静默 unhandled rejection）；`main.js` 里那份与 `components/Toast.js` 逐字相同的 `showToast`/`_processToastQueue`（两套队列各自算「最多 3 条」）删掉改导入。前端 `155 passed`；审计 165 路由 / 90 调用点、0 个 MEDIUM 以上。已发布（2026-12-11）：CI 48808316849 全绿，发布 48808351330 全绿（6m42s），安装包 50,511,767 B，SHA256 `7904348C03C741FF3DC4613D27A6C3F2DA86F3D96363F3B891404B448081E96C`；本机静默安装后 8 项真机检查全过——审计工作台、攻击面测绘各自双向断言（出现「登录已过期」且不出现「审计失败/请求失败」）、资产添加在「已登录页面已渲染 → 中途换过期 token」下弹「[警告] 登录已过期，请重新登录后再操作」而不是表单内红字、首页加载无回归、0 个 `pageerror`。
 
