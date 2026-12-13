@@ -24,8 +24,9 @@ export function loadNotificationSettings() {
     if (!data || !data.success) return;
     fillForm(data);
   }).catch(function (e) {
-    if (isAuthExpired(e)) return;
-    showToast(isAuthExpired(e) ? '登录后可查看通知设置' : '读取通知设置失败: ' + (e.message || '网络错误'), isAuthExpired(e) ? 'warn' : 'error');
+    // 401 是登录过期，要明确说一句；原先这里先 return，导致提示分支永远走不到
+    if (isAuthExpired(e)) { showToast('登录后可查看通知设置', 'warn'); return; }
+    showToast('读取通知设置失败: ' + (e.message || '网络错误'), 'error');
   });
 }
 

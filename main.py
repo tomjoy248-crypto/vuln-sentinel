@@ -2577,7 +2577,10 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins_list,
     allow_origin_regex=_cors_origin_regex,
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    # PATCH/PUT 必须列进来：资产编辑、工单改状态/备注/负责人/协同都是 PATCH，
+    # 缺了这俩，桌面端 webview 的预检直接被拒 → 请求 3ms 就 Failed to fetch，
+    # 再被重试预算拖成「无法连接扫描服务（已等待 25 秒）」，用户会以为是网络问题。
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
     allow_credentials=True,
     max_age=600,

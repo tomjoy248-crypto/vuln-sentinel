@@ -1600,3 +1600,24 @@ def test_cross_validate_cors():
         main.get_httpx_client = orig_get_client
 
 
+
+
+def test_cors_allows_patch_and_put():
+    """资产编辑、工单改状态/备注/负责人/协同都是 PATCH，PUT 也有路由。
+
+    12.6.15 及以前 allow_methods 里只有 GET/POST/DELETE/OPTIONS，
+    桌面端 webview 对 PATCH 要预检，预检被拒 → fetch 3ms 就 Failed to fetch，
+    再被 authFetch 的重试预算拖成「无法连接扫描服务（已等待 25 秒）」——
+    用户看到的是网络问题，实际是 CORS 少写了一个动词。
+    """
+    from starlette.middleware.cors import CORSMiddleware
+
+    import main
+
+    methods = None
+    for mw in main.app.user_middleware:
+        if mw.cls is CORSMiddleware:
+            methods = mw.kwargs.get("allow_methods")
+    assert methods, "未注册 CORSMiddleware"
+    assert "PATCH" in methods, f"allow_methods 缺 PATCH：{methods}"
+    assert "PUT" in methods, f"allow_methods 缺 PUT：{methods}"
