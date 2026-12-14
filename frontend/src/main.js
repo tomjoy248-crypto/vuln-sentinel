@@ -13,7 +13,7 @@ import {
   scanAsset,
   createTeam
 } from './pages/assets.js';
-import { updateUserCredits, loadCreditsUsage } from './pages/profile.js';
+import { updateUserCredits, loadCreditsUsage, loadAdminLogs, loadScanTasks } from './pages/profile.js';
 import { init as initBillingPage, loadBillingPage } from './pages/billing.js';
 import { init as initWb } from './pages/wb.js';
 import { init as initSurface } from './pages/surface.js';
@@ -1967,6 +1967,11 @@ function showProfileTab(tab) {
   if (tab === 'alerts') loadAlerts();
   if (tab === 'notifications') loadNotificationSettings();
   if (tab === 'credits') loadCreditsUsage();
+  // 这两个 tab 只切了显示、从来不拉数据，页面一直停在「正在读取...」：
+  // 完整版 showProfileTab 在 pages/profile.js，但它没挂到 window，被这份覆盖了。
+  // 所以里面缺的分支要在这里补齐，否则管理员用户列表和任务列表永远是占位符。
+  if (tab === 'admin-logs') loadAdminLogs();
+  if (tab === 'scan-tasks') loadScanTasks();
 }
 
 function toggleSetting(el, key) {

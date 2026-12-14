@@ -733,6 +733,7 @@ export {
   toggleApiKeyVisibility,
   renderAIConfig,
   loadAdminLogs,
+  loadScanTasks,
   downloadAdminLogs
 };
 

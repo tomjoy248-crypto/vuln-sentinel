@@ -31,4 +31,20 @@ describe('管理员入口（刷新后仍可见）', () => {
     const body = main.slice(start, start + 2600);
     expect(body).not.toContain("getRole() === 'admin' ? 'flex'");
   });
+
+  it('切到管理员/任务 tab 时必须真的拉数据', () => {
+    const main = read('src/main.js');
+    const start = main.indexOf('function showProfileTab(tab)');
+    expect(start, 'main.js 里找不到 showProfileTab').toBeGreaterThan(-1);
+    const body = main.slice(start, start + 1400);
+
+    // 只切 display 不加载 → 页面永远停在「正在读取用户…」/「正在读取任务…」
+    expect(body).toContain("if (tab === 'admin-logs') loadAdminLogs();");
+    expect(body).toContain("if (tab === 'scan-tasks') loadScanTasks();");
+
+    // 这两个函数在 pages/profile.js，必须导入，否则运行时报 ReferenceError
+    expect(main).toContain('loadAdminLogs, loadScanTasks');
+    const profile = read('src/pages/profile.js');
+    expect(profile).toContain('  loadScanTasks,');
+  });
 });
