@@ -1621,3 +1621,21 @@ def test_cors_allows_patch_and_put():
     assert methods, "未注册 CORSMiddleware"
     assert "PATCH" in methods, f"allow_methods 缺 PATCH：{methods}"
     assert "PUT" in methods, f"allow_methods 缺 PUT：{methods}"
+
+
+def test_scan_tasks_route_not_shadowed_by_scan_id():
+    """GET /api/scan/tasks 必须命中任务列表，而不是被 /api/scan/{scan_id} 吃掉。
+
+    不带 `:int` 约束时，通配路由先注册就会把 "tasks" 当 scan_id 去转 int，
+    直接 422。前端扫描任务管理页因此永远停在"正在读取任务..."，
+    异步扫描（/api/scan/async）提交后也没有任何入口可操作。
+    """
+    r = client.get("/api/scan/tasks", headers=auth_headers())
+    assert r.status_code == 200, f"/api/scan/tasks 被通配路由抢了：{r.status_code} {r.text[:120]}"
+    # 这个接口直接返回 {tasks, stats}（没有 success 包装），前端 listScanTasks 读 result.tasks
+    body = r.json()
+    assert isinstance(body.get("tasks"), list), f"缺 tasks 列表：{str(body)[:120]}"
+
+    # 真正的单条查询仍要能按数字匹配（不存在时是 404，不是 422）
+    r2 = client.get("/api/scan/999999", headers=auth_headers())
+    assert r2.status_code == 404, f"数字 scan_id 应正常进入处理逻辑：{r2.status_code}"

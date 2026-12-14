@@ -30,6 +30,8 @@ import {
   removeToken,
   isLoggedIn,
   getUsername,
+  getRole,
+  getSystemRole,
   setAuthExpiredHandler,
   isAuthExpired,
   findingFeedback,
@@ -466,6 +468,14 @@ function updateAuthUI() {
     let name = getUsername();
     let displayName = document.getElementById('auth-display-name');
     if (displayName) displayName.textContent = name || '用户';
+    // 管理员入口必须在这里同步：设置 #admin-logs-menu 的逻辑只在 pages/profile.js 那个
+    // 同名 updateAuthUI 里，而 main 从未导入它，只有「刚登录成功」时才会走到。
+    // 结果是管理员刷新页面 / 重开应用后，「管理员日志」入口直接消失。
+    let roleEl = document.getElementById('auth-user-role');
+    let systemRole = getSystemRole();
+    if (roleEl) roleEl.textContent = systemRole === 'admin' ? '系统管理员' : (getRole() === 'admin' ? '团队管理员' : '已登录');
+    let adminMenu = document.getElementById('admin-logs-menu');
+    if (adminMenu) adminMenu.style.display = systemRole === 'admin' ? 'flex' : 'none';
     // 显示真实的 JWT token，不再生成假 token
     if (tokenInput) {
       let real令牌 = getToken();
@@ -478,6 +488,9 @@ function updateAuthUI() {
     if (logged) logged.style.display = 'none';
     if (scanLoginTip) scanLoginTip.style.display = 'block';
     if (tokenInput) tokenInput.value = '登录后显示 令牌';
+    // 退出登录后不能把管理员入口留在页面上
+    let adminMenuOut = document.getElementById('admin-logs-menu');
+    if (adminMenuOut) adminMenuOut.style.display = 'none';
   }
   if (typeof window.updateScanStartState === 'function') {
     window.updateScanStartState();

@@ -13343,9 +13343,14 @@ async def api_fix(
     }
 
 
-@app.get("/api/scan/{scan_id}")
+@app.get("/api/scan/{scan_id:int}")
 async def api_get_scan(scan_id: int, user: dict = Depends(require_login)) -> dict:
-    """获取单条扫描记录（含 findings, owasp_coverage, score, summary）。"""
+    """获取单条扫描记录（含 findings, owasp_coverage, score, summary）。
+
+    路径参数用 `:int` 约束：不带约束时这条通配会先命中 `/api/scan/tasks`，
+    把 "tasks" 当 scan_id 去转 int，直接 422 —— 前端任务列表因此永远打不开。
+    Starlette 只在类型不匹配时继续找后面的路由，所以固定路径必须靠这个约束让位。
+    """
     scan = get_scan_by_id(scan_id, user["user_id"])
     if not scan:
         raise HTTPException(404, "扫描记录不存在或无权限")
