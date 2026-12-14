@@ -6946,6 +6946,29 @@ def generate_pdf_report(scan_data: dict) -> bytes:
                 )
                 continue
 
+    # 兜底：一个字体文件都找不到时（英文版 Windows、精简容器、GitHub 的
+    # windows-latest 都没有中文字体），退回 reportlab 内置的 CID 字体。
+    # 它不是 TTF，不需要字体文件，也不依赖系统装了什么；PDF 阅读器端会做
+    # CMap 替换，中文能正常显示、pdfminer 也能提取出文本。
+    # 不加这一层的话，这类机器导出的报告里中文全是空白。
+    if _cn_font == "Helvetica":
+        try:
+            from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+
+            pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+            _cn_font = "STSong-Light"
+            import logging
+
+            logging.getLogger("vuln_sentinel").info(
+                "PDF CJK font fallback: STSong-Light (built-in CID font, no font file needed)"
+            )
+        except Exception as _e:
+            import logging
+
+            logging.getLogger("vuln_sentinel").warning(
+                "PDF CJK fallback font failed, Chinese text may be blank: %s", _e
+            )
+
     buf = io.BytesIO()
     doc = SimpleDocTemplate(
         buf,

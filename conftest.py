@@ -1,6 +1,12 @@
 import builtins
+import os
 from pathlib import Path
 
+# 大量用例直接用 demo / demo123 登录，但这个账号只在 SEED_DEMO_USER=1 时才会由
+# init_db() 预置（这是产品行为：生产环境不自动建弱口令示例账号）。
+# 过去靠「别的测试文件先跑过并注册了它」蒙对顺序——单跑某个文件（例如 CI 的
+# python 3.12/3.13 兼容子集）就全部 401。测试不该依赖执行顺序。
+os.environ.setdefault("SEED_DEMO_USER", "1")
 
 _real_open = builtins.open
 

@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -411,7 +410,8 @@ fn show_backend_fallback(window: &tauri::WebviewWindow) {
 }
 
 /// 页面加载完成前 eval 会被丢弃，所以这类注入必须重试——单次调用就是白屏的成因。
-fn inject_with_retry(window: &tauri::WebviewWindow, rounds: u32, interval: Duration, mut paint: impl FnMut()) {
+/// 具体注入由调用方的闭包完成（闭包已捕获 window），这里只负责节拍。
+fn inject_with_retry(rounds: u32, interval: Duration, mut paint: impl FnMut()) {
   for _ in 0..rounds {
     paint();
     thread::sleep(interval);
@@ -444,7 +444,7 @@ fn startup_worker(
   mark("worker-start");
 
   // 前 2 秒页面可能还在加载，多打几轮保证启动页真的出现
-  inject_with_retry(&window, 8, Duration::from_millis(250), || {
+  inject_with_retry(8, Duration::from_millis(250), || {
     show_loading(&window, "正在启动本地安全体检服务，请稍候。");
   });
 
@@ -465,10 +465,10 @@ fn startup_worker(
 
   if wait_for_backend_ready(&address, 30) {
     mark("backend-ready");
-    inject_with_retry(&window, 5, Duration::from_millis(200), || hide_loading(&window));
+    inject_with_retry(5, Duration::from_millis(200), || hide_loading(&window));
   } else {
     mark("backend-not-ready");
-    inject_with_retry(&window, 6, Duration::from_millis(240), || {
+    inject_with_retry(6, Duration::from_millis(240), || {
       show_backend_fallback(&window);
     });
   }
@@ -592,13 +592,11 @@ fn spawn_webview_watchdog(compat_used: bool) {
     let already_relaunched = std::env::var("VS_COMPAT_RELAUNCH").map(|v| v == "1").unwrap_or(false);
     let relaunch_disabled = std::env::var("VS_DISABLE_RELAUNCH").map(|v| v == "1").unwrap_or(false);
 
-    if !compat_used && !already_relaunched && !relaunch_disabled {
-      if relaunch_in_compat_mode() {
-        // 新实例已经起来了，留着这个卡死的壳没有任何意义。
-        // 这里只等一小会儿让日志落地——新实例自己会先等本进程释放 WebView2 用户数据目录。
-        thread::sleep(Duration::from_millis(250));
-        std::process::exit(0);
-      }
+    if !compat_used && !already_relaunched && !relaunch_disabled && relaunch_in_compat_mode() {
+      // 新实例已经起来了，留着这个卡死的壳没有任何意义。
+      // 这里只等一小会儿让日志落地——新实例自己会先等本进程释放 WebView2 用户数据目录。
+      thread::sleep(Duration::from_millis(250));
+      std::process::exit(0);
     }
 
     if compat_used || already_relaunched {

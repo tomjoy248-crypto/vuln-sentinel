@@ -326,13 +326,17 @@ jobs:
       - name: Scan image for fixable vulnerabilities
         # 只阻塞「有修复方案的 CRITICAL」：基础镜像里未修复的 CRITICAL 天天有，
         # 全阻塞等于让 CI 永久红，那又变回装饰。
-        uses: aquasecurity/trivy-action@0.28.0
-        with:
-          image-ref: vuln-sentinel:ci
-          format: table
-          severity: CRITICAL
-          ignore-unfixed: true
-          exit-code: "1"
+        # 用官方镜像而不是 trivy-action：action 的 tag 解析失败过一次
+        # （@0.28.0 找不到版本），镜像 tag 更稳定也更透明。
+        run: |
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.58.0 image \
+            --severity CRITICAL \
+            --ignore-unfixed \
+            --exit-code 1 \
+            --no-progress \
+            vuln-sentinel:ci
 
   windows-installer-download-verify:
     name: Verify Packaged Installer & Action Matrix
