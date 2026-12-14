@@ -43,7 +43,7 @@ app/plugins/detectors/src_adapter.py|arg-type|Argument 1 to "list" has incompati
 app/plugins/detectors/src_adapter.py|arg-type|Argument 1 to "urlencode" has incompatible type "list[str]"; expected "Mapping[str, object] | Mapping[bytes, object] | Mapping[str | bytes, object] | Mapping[str, Sequence[object]] | Mapping[bytes, Sequence[object]] | Mapping[str | bytes, Sequence[object]] | Sequence[tuple[str | bytes, object]] | Sequence[tuple[str | bytes, Sequence[object]]]"
 app/plugins/detectors/src_adapter.py|call-overload|No overload variant of "__setitem__" of "list" matches argument types "int", "tuple[str, str]"
 app/plugins/rule_engine.py|arg-type|Argument 3 to "_build_finding" of "YAMLRuleDetector" has incompatible type "list[str]"; expected "dict[Any, Any] | None"
-app/quality/fp_control.py|no-redef|Name "_extract_status_code" already defined on line 277
+app/quality/fp_control.py|no-redef|Name "_extract_status_code" already defined on line N
 app/remediation/template_engine.py|assignment|Incompatible types in assignment (expression has type "FixTemplate | None", target has type "FixTemplate")
 app/reporting/generator.py|arg-type|Argument 1 to "generate_finding_detail" has incompatible type "VulnerabilityReportItem"; expected "dict[str, Any]"
 app/reporting/generator.py|assignment|Incompatible types in assignment (expression has type "VulnerabilityReportItem", variable has type "<subclass of "builtins.dict[builtins.str, Any]" and "app.reporting.models.VulnerabilityReportItem">")
@@ -90,9 +90,9 @@ app/routers/user.py|return-value|Incompatible return value type (got "JSONRespon
 app/routers/user.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
 app/sarif.py|assignment|Incompatible types in assignment (expression has type "list[dict[str, Any | str]]", target has type "dict[str, dict[str, Any]]")
 app/sarif.py|var-annotated|Need type annotation for "rules" (hint: "rules: list[<type>] = ...")
-app/schemas/responses.py|no-redef|Name "credits" already defined on line 137
-app/schemas/responses.py|no-redef|Name "role" already defined on line 134
-app/schemas/responses.py|no-redef|Name "team_id" already defined on line 136
+app/schemas/responses.py|no-redef|Name "credits" already defined on line N
+app/schemas/responses.py|no-redef|Name "role" already defined on line N
+app/schemas/responses.py|no-redef|Name "team_id" already defined on line N
 app/services/attack_surface.py|arg-type|Argument 2 to "enumerate_subdomains" has incompatible type "AsyncClient | None"; expected "AsyncClient"
 app/services/attack_surface.py|arg-type|Argument 2 to "probe_paths" has incompatible type "AsyncClient | None"; expected "AsyncClient"
 app/services/attack_surface.py|arg-type|Argument 3 to "fingerprint_services" has incompatible type "AsyncClient | None"; expected "AsyncClient"
@@ -190,7 +190,7 @@ main.py|no-any-return|Returning Any from function declared to return "int"
 main.py|no-any-return|Returning Any from function declared to return "str"
 main.py|no-any-return|Returning Any from function declared to return "str"
 main.py|no-any-return|Returning Any from function declared to return "str"
-main.py|no-redef|Name "headers" already defined on line 3386
+main.py|no-redef|Name "headers" already defined on line N
 main.py|operator|Unsupported left operand type for + ("object")
 main.py|operator|Unsupported operand types for * ("str" and "str")
 main.py|operator|Unsupported operand types for + ("object" and "int")

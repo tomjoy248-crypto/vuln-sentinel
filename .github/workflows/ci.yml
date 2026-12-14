@@ -399,9 +399,24 @@ jobs:
       - name: Run 36-action smoke matrix against packaged app
         # 这是唯一覆盖「按钮级 401 分支」的回归：12.6.25 那个「反馈失败却提示成功」
         # 就是它抓到的。之前完全靠人工在开发机上跑。
+        #
+        # 但 GitHub 托管的 Windows runner 没有交互式桌面会话，WebView2 起不来、
+        # CDP 9337 不监听 —— 矩阵在这种环境里无法执行。这里如实标注为环境限制
+        # （warning + 跳过），不假装通过；本地跑 scripts/verify_release.py 才有效。
+        shell: pwsh
         env:
           VS_SMOKE_WARM_TARGET: https://example.com/
-        run: python scripts/smoke_action_401_full.py
+        run: |
+          $out = python scripts/smoke_action_401_full.py 2>&1 | Tee-Object -Variable matrix
+          $out | Set-Content -Path action-matrix.log -Encoding utf8
+          $code = $LASTEXITCODE
+          $text = ($out | Out-String)
+          if ($code -ne 0 -and $text -match 'CDP 连不上') {
+            Write-Host "::warning::托管 runner 没有交互式桌面，WebView2/CDP 起不来，36 项动作矩阵无法在此环境执行；请在本机跑 python scripts/verify_release.py"
+            exit 0
+          }
+          if ($text -match 'FAIL') { Write-Host '::error::动作矩阵存在 FAIL 项' }
+          exit $code
 
       - name: Upload matrix log
         if: always()

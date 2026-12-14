@@ -32,6 +32,10 @@ LINE_RE = re.compile(
     r"^(?P<file>.+?):(?P<line>\d+):\s*error:\s*(?P<msg>.+?)(?:\s+\[(?P<code>[a-z-]+)\])?$"
 )
 
+# 有些错误消息里自带行号（"already defined on line 3393"）。不归一化的话，
+# 只要上面多删一行，签名就变了，棘轮会把「同样的错误」当成新增而误报。
+MSG_LINE_NO_RE = re.compile(r"\bline \d+\b")
+
 
 def rel(path: str) -> str:
     p = Path(path)
@@ -64,7 +68,8 @@ def collect() -> tuple[collections.Counter[str], str]:
         if not m:
             continue
         code = m.group("code") or "unknown"
-        sigs[f"{rel(m.group('file'))}|{code}|{m.group('msg').strip()}"] += 1
+        message = MSG_LINE_NO_RE.sub("line N", m.group("msg").strip())
+        sigs[f"{rel(m.group('file'))}|{code}|{message}"] += 1
     return sigs, out
 
 

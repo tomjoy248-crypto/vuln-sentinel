@@ -1685,6 +1685,13 @@ def init_db() -> None:
             logger.info("Seeded demo user (demo/demo123) for non-production environment")
     except Exception as e:
         logger.warning("Demo user seeding skipped: %s", e)
+    # 必须显式 commit：sqlite3 默认开隐式事务，close() 时未提交的写入直接回滚。
+    # 之前整个 init_db 一次 commit 都没有——日志明明白白打了
+    # "Seeded demo user (demo/demo123)"，users 表却是空的。
+    try:
+        conn.commit()
+    except Exception as e:
+        logger.warning("init_db commit failed: %s", e)
     conn.close()
 
     # 性能优化：补加索引（CREATE INDEX IF NOT EXISTS，不影响已存在数据）
@@ -6916,17 +6923,18 @@ def generate_pdf_report(scan_data: dict) -> bytes:
     _cn_font = "Helvetica"
     # Vuln Sentinel 修复：先尝试 WQY（TTF 格式，reportlab 完美支持）
     # NotoSansCJK 是 CFF/OTF 格式，reportlab 的 TTFont 不支持
+    #
+    # 注意：不要列 .ttc（字体集合）。Windows Server 镜像只有 simsun.ttc，
+    # reportlab 能 registerFont 成功、能画出字形，但 ToUnicode 映射不完整，
+    # pdfminer 提取出来的文本是空的（导出报告给客户时等于没法检索/复制）。
+    # 宁可退回下面的内置 CID 字体——它渲染和文本提取都正常。
     for _fp in [
-        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
         "/usr/share/fonts/truetype/wqy/wqy-microhei.ttf",
         "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttf",
         "static/fonts/NotoSansSC-Regular.ttf",
         r"C:\Windows\Fonts\simhei.ttf",
-        r"C:\Windows\Fonts\simsun.ttc",
         r"C:\Windows\Fonts\simsunb.ttf",
         r"C:\Windows\Fonts\NotoSansSC-VF.ttf",
-        r"C:\Windows\Fonts\Noto Sans SC (TrueType).otf",
     ]:
         if os.path.isfile(_fp):
             try:

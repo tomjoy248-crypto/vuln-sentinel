@@ -36,7 +36,10 @@ RUN mkdir -p /data && chown -R vulnuser:vulnuser /data
 
 # 先复制依赖文件，利用 Docker 缓存层
 COPY --chown=vulnuser:vulnuser requirements.txt .
-RUN pip install --no-cache-dir --user -r requirements.txt
+# 不要加 --user：这一步还是 root，装到 /root/.local，而后面 USER vulnuser 的 PATH
+# 指向 /home/vulnuser/.local/bin —— 结果是镜像能构建、容器却起不来（sh: gunicorn: not found）。
+# 容器里装系统级 site-packages 即可。
+RUN pip install --no-cache-dir -r requirements.txt
 
 # 复制应用代码（.dockerignore 已排除不需要的文件）
 COPY --chown=vulnuser:vulnuser . .
@@ -48,7 +51,6 @@ COPY --from=frontend-builder --chown=vulnuser:vulnuser /frontend/dist/ ./static/
 ENV PYTHONPATH=/app \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PATH="/home/vulnuser/.local/bin:${PATH}" \
     PORT=8000
 
 # 切换到非 root 用户
