@@ -1,0 +1,13 @@
+# 行尾统一策略
+#
+# 索引里存的是 LF（core.autocrlf=true 提交时归一化过），所以：
+#   - 本机（autocrlf=true）checkout 会转回 CRLF，一直能跑，问题被掩盖
+#   - autocrlf=false / input 的机器、以及 Linux 上 checkout，拿到的是 LF 的 .bat
+# 显式钉住，避免 .bat 变成 LF 后在 cmd 里行为不确定。
+#
+# 注意：GBK 编码的 .bat 可以安全做行尾转换——GBK 双字节的第二个字节范围是
+# 0x40-0xFE，不可能出现 0x0A / 0x0D，转换不会劈开汉字。
+*.bat   text eol=crlf
+*.cmd   text eol=crlf
+*.ps1   text eol=crlf
+*.sh    text eol=lf

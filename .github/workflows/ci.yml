@@ -28,7 +28,10 @@ jobs:
           pip install mypy
 
       - name: Run ruff lint
-        run: ruff check app/ --select E9,F --output-format=concise
+        run: |
+          ruff check app/ --select E9,F --output-format=concise
+          # 验收/打包脚本也查一遍：搬目录、改 import 之后最容易留下未定义名
+          ruff check scripts/ --select E9,F --output-format=concise
 
       - name: Run mypy type checking
         run: python -m mypy app/ --ignore-missing-imports || true

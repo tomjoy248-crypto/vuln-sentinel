@@ -52,6 +52,11 @@ start.bat
 start.command
 push-helper.bat
 
+# 本地验收产物（安装包 / 矩阵日志 / 截图，本机 1.6 GB）
+# 它只被 .gitignore 忽略，.dockerignore 是另一套规则；Dockerfile 里有 COPY . .，
+# 不排掉会把这堆东西全灌进 build context。
+.audit/
+
 # CI / 测试缓存
 .github/
 .pytest_cache/

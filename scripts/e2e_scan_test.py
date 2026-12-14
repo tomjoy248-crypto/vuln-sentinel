@@ -187,7 +187,7 @@ def test_register_and_login(client: ScanTestClient) -> TestResult:
     name = "用户注册与登录"
     t0 = time.time()
     try:
-        data = client.register_and_login()
+        client.register_and_login()
         elapsed = (time.time() - t0) * 1000
         ok = bool(client.token)
         return TestResult(
@@ -483,7 +483,7 @@ def main():
     args = parser.parse_args()
 
     base_url = f"http://{args.host}:{args.port}"
-    print(f"\nVuln Sentinel端到端扫描测试")
+    print("\nVuln Sentinel端到端扫描测试")
     print(f"目标服务: {base_url}")
     print(f"超时设置: {args.timeout}s\n")
 

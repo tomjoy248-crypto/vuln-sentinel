@@ -129,7 +129,6 @@ def strip_py_comments(text: str) -> str:
     out = list(text)
     quote = ""
     i, n = 0, len(text)
-    line_has_code = True
     while i < n:
         ch = text[i]
         if quote:

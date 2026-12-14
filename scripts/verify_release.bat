@@ -6,9 +6,11 @@ setlocal
 rem 窗口默认 936，显式钉住输出编码，避免继承到 UTF-8 环境变量时中文变乱码
 set PYTHONIOENCODING=gbk
 set PYTHONUTF8=0
-rem 优先用 PATH 里的 python，没有再退回本机固定的解释器路径
-set PY=python
-where python >nul 2>nul || set PY=C:/Users/lenovo/.workbuddy/binaries/python/versions/3.13.12/python.exe
+rem 优先用 PATH 里的 python，但它必须真能跑：Windows 的 WindowsApps\python.exe 是
+rem 应用执行别名（0 字节 stub），where 能命中、执行时却弹微软商店。用 -c 探一下再定。
+set "PY="
+where python >nul 2>nul && python -c "import sys" >nul 2>nul && set "PY=python"
+if not defined PY set "PY=C:/Users/lenovo/.workbuddy/binaries/python/versions/3.13.12/python.exe"
 set SCRIPT=%~dp0verify_release.py
 set ARGS=%*
 rem 拖进来的第一个参数是安装包路径就转成 --local，后续参数（--no-install 等）一并带上；
