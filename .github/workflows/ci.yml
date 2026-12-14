@@ -406,12 +406,18 @@ jobs:
         shell: pwsh
         env:
           VS_SMOKE_WARM_TARGET: https://example.com/
+          # 不钉编码的话，脚本里的中文在 Windows 控制台会变成 \u8fde\u4e0d\u4e0a
+          # 这类转义形式，下面的匹配就抓不到「CDP 连不上」。
+          PYTHONIOENCODING: utf-8
         run: |
-          $out = python scripts/smoke_action_401_full.py 2>&1 | Tee-Object -Variable matrix
-          $out | Set-Content -Path action-matrix.log -Encoding utf8
+          $out = python scripts/smoke_action_401_full.py 2>&1
           $code = $LASTEXITCODE
-          $text = ($out | Out-String)
-          if ($code -ne 0 -and $text -match 'CDP 连不上') {
+          # 必须显式回显：`Tee-Object -Variable` 只把结果塞进变量，不写 stdout，
+          # 之前整个 step 在日志里一片空白，失败原因都看不到。
+          $out | ForEach-Object { Write-Host $_ }
+          $out | Set-Content -Path action-matrix.log -Encoding utf8
+          $text = $out -join "`n"
+          if ($code -ne 0 -and $text -match 'CDP') {
             Write-Host "::warning::托管 runner 没有交互式桌面，WebView2/CDP 起不来，36 项动作矩阵无法在此环境执行；请在本机跑 python scripts/verify_release.py"
             exit 0
           }

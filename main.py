@@ -6924,16 +6924,17 @@ def generate_pdf_report(scan_data: dict) -> bytes:
     # Vuln Sentinel 修复：先尝试 WQY（TTF 格式，reportlab 完美支持）
     # NotoSansCJK 是 CFF/OTF 格式，reportlab 的 TTFont 不支持
     #
-    # 注意：不要列 .ttc（字体集合）。Windows Server 镜像只有 simsun.ttc，
-    # reportlab 能 registerFont 成功、能画出字形，但 ToUnicode 映射不完整，
-    # pdfminer 提取出来的文本是空的（导出报告给客户时等于没法检索/复制）。
-    # 宁可退回下面的内置 CID 字体——它渲染和文本提取都正常。
+    # 注意：只留实测「注册成功 + 导出后能提取出中文」的字体。
+    # 排除掉的两类，都在 CI 的 Windows runner 上踩过：
+    #   .ttc 集合（simsun.ttc）—— reportlab 能注册能画字形，但 ToUnicode 映射不完整
+    #   simsunb.ttf（宋体粗体）—— 同样注册成功，导出后 pdfminer 提取为空字符串
+    # 报告交给客户后中文既搜不到也复制不出来，等于白做。找不到合格 TTF 时走下面的
+    # 内置 CID 字体，渲染与文本提取都正常。
     for _fp in [
         "/usr/share/fonts/truetype/wqy/wqy-microhei.ttf",
         "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttf",
         "static/fonts/NotoSansSC-Regular.ttf",
         r"C:\Windows\Fonts\simhei.ttf",
-        r"C:\Windows\Fonts\simsunb.ttf",
         r"C:\Windows\Fonts\NotoSansSC-VF.ttf",
     ]:
         if os.path.isfile(_fp):
