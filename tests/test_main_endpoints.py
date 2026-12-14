@@ -319,16 +319,19 @@ def test_list_scan_tasks_requires_auth():
     assert resp.status_code == 401
 
 
-def test_list_scan_tasks_shadowed_by_scan_id_route():
-    """GET /api/scan/tasks is shadowed by the earlier /api/scan/{scan_id} route
-    (scan_id is typed as int, defined at a lower line number).  Consequently the
-    path segment ``tasks`` is matched against ``{scan_id}`` and FastAPI returns
-    422 because ``tasks`` cannot be parsed as an integer.  This test documents
-    that known route-ordering behaviour."""
+def test_list_scan_tasks_is_not_shadowed_by_scan_id_route():
+    """GET /api/scan/tasks 必须命中任务列表，不能被 /api/scan/{scan_id} 吃掉。
+
+    这条测试原先断言的是 422，把 bug 当成了「已知的路由顺序行为」锁住：
+    `{scan_id}` 不带类型约束时正则能匹配 "tasks"，FastAPI 转 int 失败直接 422，
+    前端扫描任务管理页因此永远停在「正在读取任务...」，异步扫描提交后也没有
+    任何入口可暂停/取消。路径参数改成 `{scan_id:int}` 后固定路径才能正常匹配。
+    """
     resp = client.get("/api/scan/tasks", headers=_auth_headers())
-    assert resp.status_code == 422
-    detail = resp.json()["detail"]
-    assert any("scan_id" in str(d.get("loc", [])) for d in detail)
+    assert resp.status_code == 200, resp.text[:160]
+    body = resp.json()
+    assert isinstance(body.get("tasks"), list)
+    assert "stats" in body
 
 
 def test_list_scan_tasks_via_task_manager():
