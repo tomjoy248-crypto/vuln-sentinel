@@ -35,6 +35,7 @@
 | `scripts/verify_release.py` | 一键：取包 → 比对发布资产 SHA256 → 静默装 → 跑矩阵 → 归档到 `smoke-history.tsv` |
 | `scripts/verify_release.bat` | 双击入口，也可把安装包直接拖上去；`python` 优先走 PATH |
 | `scripts/smoke_action_401_full.py` | 36 项点击动作矩阵（真机、CDP 驱动） |
+| `scripts/smoke_action_401.py` | 上面那个的底座：拉起应用、连 CDP、登录、求值 JS |
 | `scripts/fetch_asset.py` | 分片 + 镜像回退下载 release 资产，供上面两个调用 |
 
 产物（安装包、`logs/`、`smoke-history.tsv`）仍然落在仓库根的 `.audit/`，不进版本库。

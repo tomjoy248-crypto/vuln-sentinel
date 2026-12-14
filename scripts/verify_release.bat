@@ -10,8 +10,10 @@ rem 优先用 PATH 里的 python，没有再退回本机固定的解释器路径
 set PY=python
 where python >nul 2>nul || set PY=C:/Users/lenovo/.workbuddy/binaries/python/versions/3.13.12/python.exe
 set SCRIPT=%~dp0verify_release.py
-set ARGS=
-if not "%~1"=="" set ARGS=--local "%~1"
+set ARGS=%*
+rem 拖进来的第一个参数是安装包路径就转成 --local，后续参数（--no-install 等）一并带上；
+rem 否则原样透传（版本号、--no-smoke 等）
+if not "%~1"=="" if exist "%~1" set ARGS=--local "%~1" %2 %3 %4 %5 %6
 echo ================================================
 echo  Vuln Sentinel 发布验收：装包后自动复跑 33 项矩阵
 echo  预计 12 到 15 分钟，别关窗口
