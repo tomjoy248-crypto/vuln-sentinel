@@ -25,6 +25,21 @@
 
 矩阵：**29 OK / 7 SKIP → 34 OK / 2 FAIL / 0 SKIP**，两个 FAIL 正是本 bug。
 
+### 工具 - 验收脚本入库
+
+`.audit/` 在 gitignore 里（它本来是误报靶场的输出目录），验收脚本放在那儿就不随仓库走，
+换机器、重装系统、换个人接手都得重写一遍。这次把三个脚本和它们的取包依赖挪进 `scripts/`：
+
+| 脚本 | 作用 |
+|---|---|
+| `scripts/verify_release.py` | 一键：取包 → 比对发布资产 SHA256 → 静默装 → 跑矩阵 → 归档到 `smoke-history.tsv` |
+| `scripts/verify_release.bat` | 双击入口，也可把安装包直接拖上去；`python` 优先走 PATH |
+| `scripts/smoke_action_401_full.py` | 36 项点击动作矩阵（真机、CDP 驱动） |
+| `scripts/fetch_asset.py` | 分片 + 镜像回退下载 release 资产，供上面两个调用 |
+
+产物（安装包、`logs/`、`smoke-history.tsv`）仍然落在仓库根的 `.audit/`，不进版本库。
+脚本里的绝对路径已改成 `__file__` 推导，仓库放在任何盘符都能跑。
+
 ## [12.6.24] - 2026-12-14
 
 ### 修复 - 扫描继承系统代理，整包静默超时
