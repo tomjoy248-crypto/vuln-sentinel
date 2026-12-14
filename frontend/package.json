@@ -1,7 +1,7 @@
 {
   "name": "vuln-sentinel-frontend",
   "private": true,
-  "version": "12.6.25",
+  "version": "12.6.26",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,10 +11,14 @@
     "desktop:dev": "tauri dev",
     "desktop:build": "tauri build",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "lint": "eslint src --max-warnings 101"
   },
   "devDependencies": {
+    "@eslint/js": "^9.39.5",
     "@tauri-apps/cli": "^2.11.4",
+    "eslint": "^9.39.4",
+    "globals": "^17.15.0",
     "jsdom": "^25.0.0",
     "vite": "^6.4.3",
     "vitest": "^5.0.0"

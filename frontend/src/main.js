@@ -1961,8 +1961,10 @@ function showProfileTab(tab) {
     target.style.display = 'block';
     target.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
-  if (tab === 'history') renderScanHistory();
-  if (tab === 'monitor') renderMonitorTargets();
+  // 这几个渲染函数都在 home.js 的模块作用域里，跨模块只能走 window。
+  // 之前写成裸调用，点这两个 tab 会直接 ReferenceError，内容区一直是空的。
+  if (tab === 'history' && typeof window.renderScanHistory === 'function') window.renderScanHistory();
+  if (tab === 'monitor' && typeof window.renderMonitorTargets === 'function') window.renderMonitorTargets();
   if (tab === 'ai-config') renderAIConfig();
   if (tab === 'alerts') loadAlerts();
   if (tab === 'notifications') loadNotificationSettings();
@@ -1990,7 +1992,7 @@ function toggleSetting(el, key) {
       document.documentElement.removeAttribute('data-theme');
       (function(){try{localStorage.removeItem('vs_dark');}catch(e){}})();
     }
-    updateThemeIcon(newState);
+    if (typeof window.updateThemeIcon === 'function') window.updateThemeIcon(newState);
   }
   // Real auto-save toggle
   if (key === 'auto-save') {
@@ -2191,7 +2193,7 @@ runWhenDomReady(function() {
     });
   });
 
-  try { updateProfileStats(); } catch(e) { console.warn('updateProfileStats error:', e); }
+  try { if (typeof window.updateProfileStats === 'function') window.updateProfileStats(); } catch(e) { console.warn('updateProfileStats error:', e); }
   try { updateAuthUI(); } catch(e) { console.warn('updateAuthUI error:', e); }
   // 启动就拉一次首页数据，别让统计卡停在占位符
   try { if (typeof window.loadDashboard === 'function') window.loadDashboard(); } catch(e) { console.warn('loadDashboard error:', e); }
@@ -2304,8 +2306,8 @@ runWhenDomReady(function() {
       // 退化方案：直接找底部浮动按钮
       if (!aiBtn) aiBtn = document.querySelector('button[aria-label*="安全顾问" i], button[aria-label*="AI" i]');
       if (aiBtn) aiBtn.click();
-      else if (typeof toggleAiChat === 'function') toggleAiChat();
-      else if (typeof openAiAdvisor === 'function') openAiAdvisor();
+      else if (typeof window.toggleAiChat === 'function') window.toggleAiChat();
+      else if (typeof window.openAiAdvisor === 'function') window.openAiAdvisor();
     }
   });
 

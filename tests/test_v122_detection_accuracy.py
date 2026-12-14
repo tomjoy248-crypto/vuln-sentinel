@@ -10,7 +10,6 @@
 这里同时锁住「不误报」和「真有问题时仍然报得出来」两侧。
 """
 
-import asyncio
 from urllib.parse import parse_qsl, urlparse
 
 import httpx

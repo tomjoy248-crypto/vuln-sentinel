@@ -68,6 +68,12 @@ import { showToast, showActionError } from '../components/Toast.js';
 
 // 兼容 main.js 暴露到 window 的全局辅助函数
 const navigateTo = (...args) => typeof window.navigateTo === 'function' && window.navigateTo(...args);
+// friendlyError 定义在 main.js 并挂到 window；本模块没导入它，裸调用会
+// ReferenceError（表现为「注册/改密失败」时错误提示本身再炸一次）。
+const friendlyError = (err) => (typeof window.friendlyError === 'function'
+  ? window.friendlyError(err)
+  : String((err && err.message) || err || '未知错误'));
+
 const updateThemeIcon = (...args) => typeof window.updateThemeIcon === 'function' && window.updateThemeIcon(...args);
 const renderScanHistory = (...args) => typeof window.renderScanHistory === 'function' && window.renderScanHistory(...args);
 const renderMonitorTargets = (...args) => typeof window.renderMonitorTargets === 'function' && window.renderMonitorTargets(...args);

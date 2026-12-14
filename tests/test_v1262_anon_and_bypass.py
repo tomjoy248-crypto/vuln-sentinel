@@ -15,7 +15,6 @@ from __future__ import annotations
 import asyncio
 
 import httpx
-import pytest
 
 from app.plugins import ScanContext
 from app.plugins.builtin import ProtectedRouteExposureDetector

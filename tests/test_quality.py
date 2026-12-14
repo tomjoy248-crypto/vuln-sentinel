@@ -151,7 +151,6 @@ def test_quality_assessment_penalizes_high_fp_rates():
 
 
 from app.services import billing_service
-import main
 
 
 def test_production_blocks_mock_payment(monkeypatch):

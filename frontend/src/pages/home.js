@@ -547,7 +547,9 @@ function loadDashboard() {
   // 首页只留一套趋势图（#trend-chart 的 SVG）。旧的 #trend-panel + canvas
   // 那套已经在模板里删掉——它登录后无条件 display:block，无数据时是一个
   // 200px 高的空黑块，比"没有图"更难看，而且和下面的趋势卡完全重复。
-  loadTrendChart(30);
+  // loadTrendChart 只以 window.loadTrendChart 形式存在，模块作用域里直接调它会
+  // ReferenceError（首页初始化时静默失败，趋势图一直空白）。
+  if (typeof window.loadTrendChart === 'function') window.loadTrendChart(30);
 }
 
 let _auditWorkbenchInProgress = false;
@@ -1320,8 +1322,26 @@ async function executeAutoFix(scanId) {
 }
 
 // ----- showBatchScanModal,closeBatchScanModal,doBatchScan -----
+// 与后端 main.py 的 _FREE_TRIAL_HOSTS 保持一致：只有这些站点允许未登录试用扫描。
+// 这个判断原先直接调用了一个从未定义过的 isPublicDemoTarget()，于是 startScan() 里
+// 未登录分支必然抛 ReferenceError（被外层 try 吞掉，表现为「点扫描没反应」）。
+const PUBLIC_DEMO_HOSTS = new Set([
+  'example.com', 'www.example.com', 'example.org',
+  'iana.org', 'www.iana.org', 'httpbin.org', 'testphp.vulnweb.com',
+]);
+
+function isPublicDemoTarget(rawUrl) {
+  const host = getHost(String(rawUrl || '').trim()).toLowerCase();
+  return Boolean(host) && PUBLIC_DEMO_HOSTS.has(host);
+}
+
+function readScanUrl() {
+  const input = document.getElementById('scan-url');
+  return input ? String(input.value || '').trim() : '';
+}
+
 function showBatchScanModal() {
-  if (!isLoggedIn() && !isPublicDemoTarget(url)) { showToast('请先登录'); navigateTo('profile'); return; }
+  if (!isLoggedIn() && !isPublicDemoTarget(readScanUrl())) { showToast('请先登录'); navigateTo('profile'); return; }
   let modal = document.getElementById('batch-scan-modal');
   if (modal) modal.style.display = 'flex';
   let res = document.getElementById('batch-results');
@@ -1630,10 +1650,6 @@ function confirmVerification() {
   let btn = document.getElementById('verify-confirm-btn');
   let urlInput = document.getElementById('scan-url');
   let url = urlInput ? urlInput.value.trim() : '';
-  if (!url && urlOverride) {
-    url = String(urlOverride).trim();
-    if (urlInput) urlInput.value = url;
-  }
   if (!url) { showToast('请输入目标网址'); return; }
   // 自动补全协议
   if (!/^https?:\/\//i.test(url)) {
@@ -1691,7 +1707,7 @@ function calculateScore(findings, hasFixConfig, hasPR) {
 function startScan() {
   try {
   if (_scanInProgress) { showToast("扫描进行中，请稍候"); return; }
-  if (!isLoggedIn() && !isPublicDemoTarget(url)) { showToast('请先登录后再使用扫描功能'); navigateTo('profile'); return; }
+  if (!isLoggedIn() && !isPublicDemoTarget(readScanUrl())) { showToast('请先登录后再使用扫描功能'); navigateTo('profile'); return; }
   _scanInProgress = true;
   setButtonLoading("scan-btn", true);
   setButtonLoading("scan-btn-step1", true);
@@ -2721,9 +2737,7 @@ function renderResult(data) {
   html += '</div>';
   html += '<div class="card fade-in-up" style="animation-delay:0.28s">';
   html += '<div class="card-title">响应头检测';
-  if (true) {
-    html += ' <span style="font-size:12px;color:var(--success);font-weight:400">(基于真实 HTTP 响应)</span>';
-  }
+  html += ' <span style="font-size:12px;color:var(--success);font-weight:400">(基于真实 HTTP 响应)</span>';
   html += '</div>';
   html += '<div class="code-block" style="font-size:12px;line-height:2">';
 
@@ -4294,6 +4308,10 @@ window.loadPublicDemo = loadPublicDemo;
 window.goToFixerWithScanResult = goToFixerWithScanResult;
 window.switchFixLang = switchFixLang;
 window.clearScanHistory = clearScanHistory;
+// 个人中心的「扫描历史 / 监控目标」两个 tab 由 main.js 的 showProfileTab 触发，
+// 这两个渲染函数在本模块内，不挂到 window 那边就调不到（点 tab 直接 ReferenceError）。
+window.renderScanHistory = renderScanHistory;
+window.renderMonitorTargets = renderMonitorTargets;
 window.cancelHistoryCompare = cancelHistoryCompare;
 window.doHistoryCompare = doHistoryCompare;
 window.addMonitorTarget = addMonitorTarget;
