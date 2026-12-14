@@ -10170,16 +10170,27 @@ async def api_export_fix_ticket(
 
 @app.post("/api/finding/feedback")
 async def api_finding_feedback(
-    req: FindingFeedbackRequest, current_user=Depends(get_current_user)
+    req: FindingFeedbackRequest,
+    request: Request,
+    current_user=Depends(get_current_user),
 ) -> dict:
     """记录用户对 finding 的误报/确认反馈。
 
-    写入 finding_feedback 表；同时如果 user_id==0（未登录的公开扫描），允许匿名反馈但不写入（仅返回 success）。
+    写入 finding_feedback 表。真正的匿名场景只有一种：公开试用扫描**完全不带**
+    `Authorization` 头，此时允许反馈但不写库。
+
+    带 `Authorization` 却解析不出用户（令牌过期/伪造）必须 401——这里曾经静默降级成
+    「匿名反馈」并回 `success: True`，前端于是弹「已确认漏洞，已记录到反馈闭环」，
+    用户以为记下了，实际什么都没存。401 分流矩阵就是这么把它抓出来的。
+
     返回值：{"success": True, "feedback_id": ...}
     """
     try:
-        # 未登录用户（user_id==0）也允许反馈，但不持久化
-        if not current_user or not current_user.get("user_id"):
+        authed = bool(current_user and current_user.get("user_id"))
+        has_auth_header = bool((request.headers.get("authorization") or "").strip())
+        if not authed and has_auth_header:
+            raise HTTPException(401, "登录已过期，请重新登录后再操作")
+        if not authed:
             return {"success": True, "feedback_id": None, "note": "未登录反馈未持久化"}
         owned_scan = get_scan_by_id(int(req.scan_id), current_user["user_id"])
         if not owned_scan:
@@ -10215,9 +10226,12 @@ async def api_finding_feedback(
             req.is_confirmed,
         )
         return {"success": True, "feedback_id": feedback_id}
+    except HTTPException:
+        # 401/404/400 是给用户看的明确结论，不能被下面那个兜底吞成 success=False
+        raise
     except Exception as e:
         logger.warning("finding_feedback save failed: %s", e)
-        # 失败时仍返回 success（前端展示），但带 error 标记
+        # 写库异常仍返回 success=False + error，前端据此提示「反馈提交失败」
         return {"success": False, "error": str(e)}
 
 

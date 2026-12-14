@@ -1150,7 +1150,12 @@ async function onFindingAction(e) {
         is_confirmed: action === 'confirm',
       });
       if (res && res.success) {
-        showToast(action === 'fp' ? '误报，后续会用于优化检测' : '已确认漏洞，已记录到反馈闭环');
+        if (res.feedback_id == null) {
+          // 匿名反馈不写库（feedback_id 为空）：不能报「已记录」，那是在骗用户
+          showToast('反馈未保存：请登录后再标记，否则不会记入反馈闭环');
+        } else {
+          showToast(action === 'fp' ? '误报，后续会用于优化检测' : '已确认漏洞，已记录到反馈闭环');
+        }
       } else {
         showToast('反馈提交失败：' + (res && res.error ? res.error : '未知错误'));
       }

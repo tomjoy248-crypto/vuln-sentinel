@@ -1157,6 +1157,50 @@ def test_finding_feedback_saved():
     assert r6.json().get("feedback_id") is None
 
 
+def test_finding_feedback_expired_token_gets_401():
+    """带无效/过期 token 时不允许静默降级成「匿名反馈」。
+
+    修复前的表现：200 {"success": true, "feedback_id": null}，前端据 success 弹
+    「已确认漏洞，已记录到反馈闭环」——用户以为记下了，实际一条都没写库。
+    """
+    import time as _time
+
+    import jwt as _jwt
+    from fastapi.testclient import TestClient
+
+    from main import app, settings
+
+    client = TestClient(app)
+    expired = _jwt.encode(
+        {
+            "user_id": 1,
+            "username": "demo",
+            "role": "member",
+            "team_id": 0,
+            "exp": _time.time() - 60,
+        },
+        settings.jwt_secret,
+        algorithm="HS256",
+    )
+    body = {
+        "scan_id": 1,
+        "finding_name": "x",
+        "finding_type": "",
+        "is_false_positive": True,
+        "is_confirmed": False,
+    }
+    r = client.post(
+        "/api/finding/feedback", json=body, headers={"Authorization": f"Bearer {expired}"}
+    )
+    assert r.status_code == 401, f"应判 401，实际 {r.status_code}: {r.text[:200]}"
+
+    # 完全不带 Authorization 的公开试用扫描仍可匿名反馈（只是不写库）
+    r2 = client.post("/api/finding/feedback", json=body)
+    assert r2.status_code == 200
+    assert r2.json().get("success") is True
+    assert r2.json().get("feedback_id") is None
+
+
 def test_cross_validate_sensitive_path():
     """test_cross_validate_sensitive_path: 测敏感路径的 confidence 计算。
 
