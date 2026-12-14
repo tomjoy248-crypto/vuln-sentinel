@@ -709,6 +709,14 @@ if settings.env == "production" and "PUBLIC_DEMO_ENABLED" not in os.environ:
     settings.public_demo_enabled = False
 core_config.settings = settings
 
+# 出网策略：扫描一律直连目标，不继承系统代理（Windows 注册表里的 Clash 一类代理
+# 会把出网请求静默黑洞成「每个检测器都 15 秒超时、整包 45 秒报扫描超时」）。
+# 必须在任何 httpx 客户端创建之前落实；需要代理的环境用 VS_SCAN_PROXY 显式指定。
+from app.core.net import describe_egress, egress_hint, install_direct_egress  # noqa: E402
+
+_EGRESS_MODE = install_direct_egress()
+logger.info("Egress policy: %s", describe_egress())
+
 # 生产模式判定：ENV=production 或 PRODUCTION=1
 _IS_PRODUCTION = settings.env == "production" or os.environ.get(
     "PRODUCTION", ""
@@ -9653,7 +9661,7 @@ async def api_scan(
                     sensitive_paths=[],
                     waf_detected=False,
                     raw_headers={},
-                    error=f"扫描总时间超过 {_scan_total_timeout:.0f} 秒，请检查目标网站是否可访问，或尝试使用快速扫描模式",
+                    error=f"扫描总时间超过 {_scan_total_timeout:.0f} 秒，请检查目标网站是否可访问，或尝试使用快速扫描模式{egress_hint()}",
                 )
             ),
             headers={"X-Scan-Token": scan_token},
