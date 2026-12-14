@@ -1622,6 +1622,16 @@ def test_cors_allows_patch_and_put():
     assert "PATCH" in methods, f"allow_methods 缺 PATCH：{methods}"
     assert "PUT" in methods, f"allow_methods 缺 PUT：{methods}"
 
+    # 管理员停用/启用、改系统角色都带 X-Admin-Confirm，预检要放行这个头，
+    # 否则桌面端会 3ms Failed to fetch，再被重试预算拖成「无法连接扫描服务」。
+    headers = None
+    for mw in main.app.user_middleware:
+        if mw.cls is CORSMiddleware:
+            headers = mw.kwargs.get("allow_headers")
+    assert headers, "allow_headers 未显式配置"
+    normalized = [h.lower() for h in headers]
+    assert "x-admin-confirm" in normalized, f"allow_headers 缺 X-Admin-Confirm：{headers}"
+
 
 def test_scan_tasks_route_not_shadowed_by_scan_id():
     """GET /api/scan/tasks 必须命中任务列表，而不是被 /api/scan/{scan_id} 吃掉。

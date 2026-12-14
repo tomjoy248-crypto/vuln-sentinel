@@ -2581,7 +2581,10 @@ app.add_middleware(
     # 缺了这俩，桌面端 webview 的预检直接被拒 → 请求 3ms 就 Failed to fetch，
     # 再被重试预算拖成「无法连接扫描服务（已等待 25 秒）」，用户会以为是网络问题。
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
+    # X-Admin-Confirm 必须列进来：管理员的停用/启用、改系统角色都带这个头，
+    # 缺了它预检直接被拒 → fetch 3ms 就 Failed to fetch → 再被 25 秒重试预算
+    # 拖成「无法连接扫描服务」，看起来像网络故障，实际是 CORS 配置漏了。
+    allow_headers=["Authorization", "Content-Type", "X-Admin-Confirm", "X-Request-ID"],
     allow_credentials=True,
     max_age=600,
 )
