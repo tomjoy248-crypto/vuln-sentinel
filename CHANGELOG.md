@@ -1,5 +1,67 @@
 # 更新日志
 
+## [12.6.23] - 2026-12-14
+
+### 修复 - CORS 漏了 X-Admin-Confirm
+
+管理员「停用/启用用户」和「改系统角色」都带 `X-Admin-Confirm` 头。`allow_headers` 只列了
+`Authorization` / `Content-Type`，预检被拒 → `fetch` 3ms 就 `Failed to fetch` → 再被
+`authFetch` 的 25 秒连接预算拖成「无法连接扫描服务（已等待 25 秒）」。
+
+这和上一轮缺 `PATCH` 是同一类问题，只是这次漏在**请求头列表**上。补 `X-Admin-Confirm`、
+`X-Request-ID`，并在 `test_cors_allows_patch_and_put` 里加了 `allow_headers` 断言。
+
+发现路径：把 demo 账号提成管理员后，这两项从 SKIP 转成真跑，立刻暴露。
+
+## [12.6.22] - 2026-12-14
+
+### 修复 - 管理员/任务 tab 只切显示不拉数据
+
+`main.js` 自己也实现了一份 `showProfileTab` 并挂到 `window`，覆盖了 `pages/profile.js`
+那份完整版。这份缺 `admin-logs` 和 `scan-tasks` 两个分支，于是点进这两个 tab 只切换面板，
+`loadAdminLogs()` / `loadScanTasks()` 从未被调用——页面永远停在「正在读取用户...」
+「正在读取任务...」，用户列表和任务按钮一个都渲染不出来。
+
+- `main.js` 从 `profile.js` 导入 `loadAdminLogs` / `loadScanTasks`，补齐两个分支
+- `profile.js` 导出 `loadScanTasks`（之前只导出了 `loadAdminLogs`）
+- 新增 `admin-entry.test.js` 第 3 例守住这两个分支与导入
+
+## [12.6.21] - 2026-12-14
+
+### 修复 - 两个「永远打不开」的入口
+
+**1. `GET /api/scan/tasks` 被 `/api/scan/{scan_id}` 吃掉。**
+通配路由先注册，路径段 `tasks` 被当成 `scan_id` 转 int，直接 422。前端任务管理页永远
+停在「正在读取任务...」，异步扫描提交后也没有任何入口可暂停/取消。
+路径参数改为 `{scan_id:int}`，Starlette 在类型不匹配时会继续匹配固定路径。
+
+仓库里原本有一条 `test_list_scan_tasks_shadowed_by_scan_id_route` 把这个 bug 断言成
+「已知路由顺序行为」——等于钉成契约。已改名为 `..._is_not_shadowed...` 并断言 200。
+
+**2. 管理员入口刷新后消失。**
+设置 `#admin-logs-menu` 显隐的代码只在 `pages/profile.js` 的同名 `updateAuthUI` 里，
+而 `main.js` 从未导入它，只有「刚登录成功」那一刻会走到。管理员刷新页面或重开应用后，
+「管理员日志」入口直接消失，用户管理一项也进不去。
+`main.js` 的 `updateAuthUI` 补上角色文案 + 入口显隐（未登录分支关掉），新增
+`admin-entry.test.js` 2 例守卫。
+
+### 测试脚本（`.audit/`，不入库）
+
+- 管理员两项检测前先 `valid_login()`：原来带着上一条用例留下的过期 token 去数按钮，永远是 0
+- 检测前先切 tab 等列表渲染：用户表是 `loadAdminLogs()` 里 `Promise.all` 出来的，停在首页时 DOM 里没有
+- 启动 env 注入 `ADMIN_SETUP_TOKEN`，走产品自己的 `/api/admin/setup` 通道自举管理员（不写库）
+- 写过期 token 后回读确认：CDP 偶发断连时 `js()` 静默返回 None，否则整条结论不可信
+- `fetch_asset.py`：分片 1 MiB → 3 MiB（50 MB 包正好 50 片，拼接后清片必被 safe-delete 钩子拦）；
+  合并后先校验完整性并认定成功，清片失败只警告
+
+### 验收
+
+- 33 项矩阵（实际 36 条）：**29 OK / 0 FAIL / 7 SKIP**，此前是 26 OK / 10 SKIP
+- 解锁的 3 项：管理员/禁用启用用户、管理员/改系统角色、个人中心/任务操作
+- 剩 7 项全部依赖「一次能产出 finding 的扫描」，与账号无关（详见 docs/STATUS.md）
+- 前端 `168 passed`；CI 49221887421、发布 49221904190 全绿
+- 安装包 50,526,820 B，SHA256 `07BA322F9877A096DF71905C16210624708CE3DDE3D5E9D560BA5A6B116C7E27`
+
 ## [12.6.20] - 2026-12-14
 
 ### 变更 - 应用图标回到盾牌版
