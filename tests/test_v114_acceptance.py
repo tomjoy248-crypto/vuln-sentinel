@@ -1,8 +1,41 @@
 """V11.4 验收测试：PDF 中文字体不能退化为 ■"""
+import io
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+
+
+def _extract_pdf_text(pdf_bytes: bytes) -> str:
+    """从 PDF 提取文本：优先 pdfminer.six，退回 pdftotext。
+
+    两者都不可用时 skip，而不是 `return` —— 之前这里直接 return，用例会「假通过」，
+    CI 上看着绿实际上一次都没验过中文。这次 CI 在 Windows runner 上就撞到了：
+    pdfminer 不在 requirements 里，pdftotext 对 stdin/stdout 返回空，assert 才炸。
+    """
+    try:
+        from pdfminer.high_level import extract_text
+    except ImportError:
+        extract_text = None
+    if extract_text is not None:
+        try:
+            text = extract_text(io.BytesIO(pdf_bytes))
+        except Exception:
+            text = ""
+        if text.strip():
+            return text
+    try:
+        import subprocess
+
+        r = subprocess.run(["pdftotext", "-", "-"], input=pdf_bytes, capture_output=True, timeout=10)
+        text = r.stdout.decode("utf-8", errors="ignore")
+        if text.strip():
+            return text
+    except Exception:
+        pass
+    pytest.skip("没有可用的 PDF 文本提取器（pdfminer.six / pdftotext）")
 
 
 def test_pdf_chinese_font_registered():
@@ -26,17 +59,7 @@ def test_pdf_chinese_font_registered():
     pdf_bytes = generate_pdf_report(sample)
     assert pdf_bytes, "PDF bytes should not be empty"
     assert len(pdf_bytes) > 1000, f"PDF too small ({len(pdf_bytes)} bytes)"
-    # 尝试提取文本验证
-    try:
-        from pdfminer.high_level import extract_text
-        text = extract_text(__import__("io").BytesIO(pdf_bytes))
-    except ImportError:
-        try:
-            import subprocess
-            r = subprocess.run(["pdftotext", "-", "-"], input=pdf_bytes, capture_output=True, timeout=5)
-            text = r.stdout.decode("utf-8", errors="ignore")
-        except Exception:
-            return  # 跳过文本验证
+    text = _extract_pdf_text(pdf_bytes)
     # 关键断言：能找到中文（不能全是 ■）
     assert "中文" in text or "问题" in text, f"PDF missing Chinese text. Got: {text[:200]}"
     # 不能全是 ■
@@ -63,12 +86,7 @@ def test_owasp_top10_full_coverage():
         "cookie_issues": [], "ssl_info": {}, "waf": [], "sensitive_paths": [],
     }
     pdf_bytes = generate_pdf_report(sample)
-    try:
-        import subprocess
-        r = subprocess.run(["pdftotext", "-", "-"], input=pdf_bytes, capture_output=True, timeout=5)
-        text = r.stdout.decode("utf-8", errors="ignore")
-    except Exception:
-        return
+    text = _extract_pdf_text(pdf_bytes)
     # 必须有 A01-A10 全部
     for i in range(1, 11):
         assert f"A0{i}" in text, f"PDF missing A0{i} OWASP coverage"

@@ -64,6 +64,10 @@ stripe>=8.0
 pytest>=7.0
 pytest-cov>=4.0
 pytest-asyncio>=0.23
+# PDF 报告验收用：测试要能从导出的 PDF 里把中文提取出来核对。
+# 之前不在依赖里，CI 上没有它就只能靠外部 pdftotext 兜底，
+# 而 GitHub 的 Windows runner 上 pdftotext 对 stdin/stdout 返回空 —— 测试于是误判。
+pdfminer.six>=20231228
 
 # 代码质量检查（开发用）
 ruff>=0.4
