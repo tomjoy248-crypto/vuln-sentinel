@@ -7,6 +7,11 @@ exclude = [
     "frontend/node_modules",
     "static",
     "dist",
+    # 本地验收产物（安装包解包目录、探针 venv、临时脚本），CI 上不存在。
+    # 不排掉会让「本地过、CI 也过」这句承诺不成立。
+    ".audit",
+    "runtime",
+    "build",
 ]
 
 [tool.ruff.lint]
@@ -23,7 +28,7 @@ warn_unused_configs = true
 disallow_untyped_defs = false
 check_untyped_defs = true
 ignore_missing_imports = true
-exclude = ["frontend/", "static/", "alembic/"]
+exclude = ["frontend/", "static/", "alembic/", ".audit/", "runtime/", "build/"]
 
 [[tool.mypy.overrides]]
 module = "tests.*"

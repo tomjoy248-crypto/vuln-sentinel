@@ -2,6 +2,11 @@ name: Nightly Accuracy
 
 # 准确率回归不适合每次 push 都跑：误报靶场约 10 分钟，且它验证的是
 # 「检测判据有没有退化」，不是「这次改动有没有语法错」。放 nightly。
+#
+# 2026-12 补齐三件事：
+#   1. 全量用例在 nightly 也跑一遍（含 -m network 的外网用例，push 时被排除）；
+#   2. 外网用例单独成 job：别人家演示站抖了，不该让整个 nightly 变成「产品坏了」；
+#   3. 时序敏感用例重复跑，把 flaky 从「偶发红叉靠猜」变成「每晚可观测」。
 on:
   schedule:
     # UTC 18:00 = 北京时间 02:00，避开白天提交高峰
@@ -78,9 +83,104 @@ jobs:
       - name: Run OAST unit tests
         run: pytest tests/test_v123_oast.py -q
 
+  full-suite:
+    name: 全量用例（离线部分）
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install mypy ruff bandit pip-audit
+
+      # 1721 条用例只在 push 时跑过；nightly 跑全量能在「没人动代码的那天」也发现
+      # 环境漂移（依赖升级、上游站点行为变化）导致的退化。
+      - name: Run full suite (excluding network)
+        run: pytest -q -m "not network" --durations=25
+
+      - name: Run full suite with coverage report
+        run: pytest -q -m "not network" --cov --cov-report=term-missing --cov-report=xml
+
+      - name: Upload coverage
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: nightly-coverage
+          path: coverage.xml
+          retention-days: 14
+          if-no-files-found: warn
+
+  network-tests:
+    name: 外网用例（demo.testfire.net）
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # 别人的演示站会限流、会改版、会短暂下线。这类失败是「环境信号」，不是
+    # 「代码回归」，所以单独成 job 并且不阻塞汇总（汇总里 warning 提醒，不 exit 1）。
+    continue-on-error: true
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run network-marked tests
+        run: pytest -q -m network
+
+  flaky-repeat:
+    name: 时序敏感用例重复跑
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest-repeat pytest-xdist
+
+      # 401 分支、并发扫描、限流这些用例靠时序，偶发红叉过去只能靠人工重跑撞。
+      # 每晚重复 3 次 + 并行分摊，把「偶发」变成可观测的数字。
+      - name: Repeat timing-sensitive tests
+        run: |
+          pytest -q -m "not network" \
+            tests/test_main.py \
+            tests/test_main_endpoints.py \
+            tests/test_net_egress.py \
+            --count=3
+
+      - name: Parallel run (surfaces shared-state races)
+        run: pytest -q -m "not network" tests/test_main.py -n 4
+
   summary:
     name: 汇总
-    needs: [false-positive-audit, oast-e2e]
+    needs: [false-positive-audit, oast-e2e, full-suite, network-tests, flaky-repeat]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -88,8 +188,18 @@ jobs:
         run: |
           echo "误报靶场: ${{ needs.false-positive-audit.result }}"
           echo "OAST 端到端: ${{ needs.oast-e2e.result }}"
+          echo "全量用例: ${{ needs.full-suite.result }}"
+          echo "外网用例: ${{ needs.network-tests.result }}（不阻塞，仅提醒）"
+          echo "重复跑: ${{ needs.flaky-repeat.result }}"
+
           if [ "${{ needs.false-positive-audit.result }}" != "success" ] || \
-             [ "${{ needs.oast-e2e.result }}" != "success" ]; then
-            echo "::error::准确率回归未通过，查看上方 job 日志"
+             [ "${{ needs.oast-e2e.result }}" != "success" ] || \
+             [ "${{ needs.full-suite.result }}" != "success" ] || \
+             [ "${{ needs.flaky-repeat.result }}" != "success" ]; then
+            echo "::error::准确率/稳定性回归未通过，查看上方 job 日志"
             exit 1
+          fi
+
+          if [ "${{ needs.network-tests.result }}" != "success" ]; then
+            echo "::warning::外网演示站用例未通过（多为对方限流/改版），不阻塞；持续失败请人工确认测试目标"
           fi

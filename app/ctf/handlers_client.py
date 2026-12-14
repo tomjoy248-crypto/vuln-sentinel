@@ -157,7 +157,7 @@ def ssrf_internal(req: Request, lab: Lab) -> Response:
     path = match.group(3) or "/"
 
     # 漏洞点：没做内网地址黑名单
-    if host in {"127.0.0.1", "localhost", "0.0.0.0", "[::1]"} and port == 8080:
+    if host in {"127.0.0.1", "localhost", "0.0.0.0", "[::1]"} and port == 8080:  # nosec B104 - 字符串比对，不是监听
         if path == "/internal/flag":
             return html(
                 200,

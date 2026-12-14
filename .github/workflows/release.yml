@@ -10,6 +10,11 @@ on:
         description: "要发布的版本标签"
         required: true
         default: "v12.0.0"
+      skip_ci_gate:
+        description: "紧急发布：跳过「该 commit 的 CI 必须全绿」检查（会记进日志）"
+        type: boolean
+        required: false
+        default: false
 
 env:
   INPUT_TAG: ${{ inputs.tag || github.ref_name }}
@@ -22,10 +27,50 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
+      actions: read
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
+
+      # 原先发布只由 tag 触发，与 CI 完全解耦：测试红着照样能打 tag 发版，
+      # 那个安装包就是「没验证过也能发出去」。这里把 CI 结论变成发布的前置条件。
+      - name: Require green CI for this commit
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SKIP_GATE: ${{ inputs.skip_ci_gate }}
+        run: |
+          if ($env:SKIP_GATE -eq 'true') {
+            Write-Host '::warning::skip_ci_gate=true，跳过 CI 门槛（本次发布未经 CI 验证）'
+            exit 0
+          }
+          $sha = $env:GITHUB_SHA
+          Write-Host "commit: $sha"
+          $deadline = (Get-Date).AddMinutes(20)
+          $run = $null
+          while ((Get-Date) -lt $deadline) {
+            $json = gh api "repos/$env:GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$sha&per_page=20"
+            $resp = $json | ConvertFrom-Json
+            $run = $resp.workflow_runs |
+              Where-Object { $_.head_sha -eq $sha -and $_.event -ne 'schedule' } |
+              Sort-Object created_at -Descending |
+              Select-Object -First 1
+            if ($run -and $run.status -eq 'completed') { break }
+            if (-not $run) {
+              # 提交刚推上来，CI 还没登记，等一会再看
+              Write-Host 'CI run 尚未出现，30 秒后重试…'
+            } else {
+              Write-Host "CI 进行中（status=$($run.status)），30 秒后重试…"
+            }
+            Start-Sleep -Seconds 30
+          }
+          if (-not $run) { throw "找不到 commit $sha 的 CI 运行记录；请先让 CI 跑完再发版（或显式设置 skip_ci_gate）" }
+          if ($run.status -ne 'completed') { throw "等 20 分钟 CI 仍未完成（status=$($run.status)），拒绝发布" }
+          if ($run.conclusion -ne 'success') {
+            throw "commit $sha 的 CI 结论是 $($run.conclusion)，拒绝发布。修好再打 tag，或显式设置 skip_ci_gate 并说明原因。"
+          }
+          Write-Host "CI 通过：$($run.html_url)"
 
       - name: Set up Node.js
         uses: actions/setup-node@v5

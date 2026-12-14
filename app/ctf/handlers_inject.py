@@ -21,7 +21,7 @@ def sqli_login(req: Request, lab: Lab) -> Response:
     username = req.get("username")
     password = req.get("password")
     sql = (
-        "SELECT id, username, role FROM users "
+        "SELECT id, username, role FROM users "  # nosec B608 - CTF 靶场故意保留字符串拼接注入点
         f"WHERE username = '{username}' AND password = '{password}'"
     )
     conn = sqlite3.connect(":memory:")
@@ -75,7 +75,7 @@ def sqli_union(req: Request, lab: Lab) -> Response:
         return bad_request("缺少 id 参数。")
 
     # 数字型注入点：id 被直接拼进 SQL
-    sql = f"SELECT id, name, price FROM products WHERE id = {pid}"
+    sql = f"SELECT id, name, price FROM products WHERE id = {pid}"  # nosec B608 - 靶场故意保留数字型注入点
     conn = sqlite3.connect(":memory:")
     try:
         conn.execute("CREATE TABLE products (id INTEGER, name TEXT, price REAL)")

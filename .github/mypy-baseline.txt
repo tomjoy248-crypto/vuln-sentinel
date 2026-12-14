@@ -1,0 +1,254 @@
+# mypy 存量错误基线（由 scripts/mypy_gate.py --update 生成）
+# 每行一条：文件|错误码|消息。行号刻意不入库，避免无关改动冲掉基线。
+# 共 251 条
+app/audit.py|no-any-return|Returning Any from function declared to return "int | None"
+app/benchmark/runner.py|assignment|Incompatible types in assignment (expression has type "int | None", variable has type "int")
+app/benchmark/runner.py|assignment|Incompatible types in assignment (expression has type "int | None", variable has type "int")
+app/benchmark/runner.py|misc|Generator has incompatible item type "str | tuple[str, str]"; expected "tuple[Any, Any]"
+app/core/input_validation.py|arg-type|Argument 1 to "_is_blocked_ip" has incompatible type "str | int"; expected "str"
+app/core/logging.py|list-item|List item 0 has incompatible type "Callable[[Any, str, dict[str, Any]], dict[str, Any]]"; expected "Callable[[Any, str, MutableMapping[str, Any]], Mapping[str, Any] | str | bytes | bytearray | tuple[Any, ...]]"
+app/core/logging.py|list-item|List item 0 has incompatible type "Callable[[Any, str, dict[str, Any]], dict[str, Any]]"; expected "Callable[[Any, str, MutableMapping[str, Any]], Mapping[str, Any] | str | bytes | bytearray | tuple[Any, ...]]"
+app/core/rate_limiter.py|no-any-return|Returning Any from function declared to return "Response"
+app/core/rate_limiter.py|no-any-return|Returning Any from function declared to return "Response"
+app/core/rate_limiter.py|no-any-return|Returning Any from function declared to return "Response"
+app/ctf/handlers_misc.py|assignment|Incompatible types in assignment (expression has type "str | None", variable has type "str")
+app/ctf/handlers_misc.py|no-any-return|Returning Any from function declared to return "dict[str, object]"
+app/db/session.py|misc|List comprehension has incompatible type List[_RowProxy | None]; expected List[_RowProxy]
+app/db/session.py|misc|List comprehension has incompatible type List[_RowProxy | None]; expected List[_RowProxy]
+app/health.py|attr-defined|Module "os" does not explicitly export attribute "sys"
+app/metrics.py|assignment|Incompatible types in assignment (expression has type "Counter", variable has type "_NullMetric")
+app/metrics.py|assignment|Incompatible types in assignment (expression has type "Counter", variable has type "_NullMetric")
+app/metrics.py|assignment|Incompatible types in assignment (expression has type "Counter", variable has type "_NullMetric")
+app/metrics.py|assignment|Incompatible types in assignment (expression has type "Counter", variable has type "_NullMetric")
+app/metrics.py|assignment|Incompatible types in assignment (expression has type "Counter", variable has type "_NullMetric")
+app/metrics.py|assignment|Incompatible types in assignment (expression has type "Gauge", variable has type "_NullMetric")
+app/metrics.py|assignment|Incompatible types in assignment (expression has type "Histogram", variable has type "_NullMetric")
+app/metrics.py|misc|Cannot assign to a type
+app/metrics.py|misc|Cannot assign to a type
+app/metrics.py|misc|Cannot assign to a type
+app/middleware.py|no-any-return|Returning Any from function declared to return "Response"
+app/middleware.py|no-any-return|Returning Any from function declared to return "Response"
+app/middleware.py|no-any-return|Returning Any from function declared to return "Response"
+app/middleware.py|no-any-return|Returning Any from function declared to return "Response"
+app/middleware.py|no-any-return|Returning Any from function declared to return "Response"
+app/middleware.py|no-any-return|Returning Any from function declared to return "Response"
+app/plugins/__init__.py|arg-type|Argument "key" to "max" has incompatible type overloaded function; expected "Callable[[str], SupportsDunderLT[Any] | SupportsDunderGT[Any]]"
+app/plugins/__init__.py|arg-type|Argument 1 to "len" has incompatible type "list[Finding] | BaseException"; expected "Sized"
+app/plugins/__init__.py|assignment|Incompatible types in assignment (expression has type "list[Finding] | BaseException", target has type "list[Finding]")
+app/plugins/__init__.py|no-any-return|Returning Any from function declared to return "dict[str, Any] | None"
+app/plugins/__init__.py|no-any-return|Returning Any from function declared to return "list[Finding]"
+app/plugins/detectors/auth_token.py|index|Value of type "tuple[dict[str, Any], dict[str, Any]] | None" is not indexable
+app/plugins/detectors/protocol.py|attr-defined|"object" has no attribute "__iter__"; maybe "__dir__" or "__str__"? (not iterable)
+app/plugins/detectors/src_adapter.py|arg-type|Argument 1 to "list" has incompatible type "list[tuple[str, str]]"; expected "Iterable[str]"
+app/plugins/detectors/src_adapter.py|arg-type|Argument 1 to "urlencode" has incompatible type "list[str]"; expected "Mapping[str, object] | Mapping[bytes, object] | Mapping[str | bytes, object] | Mapping[str, Sequence[object]] | Mapping[bytes, Sequence[object]] | Mapping[str | bytes, Sequence[object]] | Sequence[tuple[str | bytes, object]] | Sequence[tuple[str | bytes, Sequence[object]]]"
+app/plugins/detectors/src_adapter.py|call-overload|No overload variant of "__setitem__" of "list" matches argument types "int", "tuple[str, str]"
+app/plugins/rule_engine.py|arg-type|Argument 3 to "_build_finding" of "YAMLRuleDetector" has incompatible type "list[str]"; expected "dict[Any, Any] | None"
+app/quality/fp_control.py|no-redef|Name "_extract_status_code" already defined on line 277
+app/remediation/template_engine.py|assignment|Incompatible types in assignment (expression has type "FixTemplate | None", target has type "FixTemplate")
+app/reporting/generator.py|arg-type|Argument 1 to "generate_finding_detail" has incompatible type "VulnerabilityReportItem"; expected "dict[str, Any]"
+app/reporting/generator.py|assignment|Incompatible types in assignment (expression has type "VulnerabilityReportItem", variable has type "<subclass of "builtins.dict[builtins.str, Any]" and "app.reporting.models.VulnerabilityReportItem">")
+app/repositories/scan_repository.py|no-any-return|Returning Any from function declared to return "bool"
+app/repositories/scan_repository.py|no-any-return|Returning Any from function declared to return "int"
+app/repositories/scan_repository.py|no-any-return|Returning Any from function declared to return "int"
+app/repositories/ticket_repository.py|no-any-return|Returning Any from function declared to return "bool"
+app/repositories/ticket_repository.py|no-any-return|Returning Any from function declared to return "bool"
+app/repositories/ticket_repository.py|no-any-return|Returning Any from function declared to return "int"
+app/routers/admin.py|arg-type|Argument 1 to "append" of "list" has incompatible type "int"; expected "str"
+app/routers/admin.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/admin.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/admin.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/admin.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/auth.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/auth.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/auth.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/auth.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/auth.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/auth.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/auth.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/billing.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/billing.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/billing.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/billing.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/billing.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/billing.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/billing.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/billing.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/billing.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/ctf.py|return-value|Incompatible return value type (got "Challenge", expected "dict[Any, Any]")
+app/routers/ctf.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/ctf.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/ctf.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/ctf.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/ctf.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/ctf.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/ctf.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/gdpr.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/gdpr.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/gdpr.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/gdpr.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/user.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/routers/user.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+app/sarif.py|assignment|Incompatible types in assignment (expression has type "list[dict[str, Any | str]]", target has type "dict[str, dict[str, Any]]")
+app/sarif.py|var-annotated|Need type annotation for "rules" (hint: "rules: list[<type>] = ...")
+app/schemas/responses.py|no-redef|Name "credits" already defined on line 137
+app/schemas/responses.py|no-redef|Name "role" already defined on line 134
+app/schemas/responses.py|no-redef|Name "team_id" already defined on line 136
+app/services/attack_surface.py|arg-type|Argument 2 to "enumerate_subdomains" has incompatible type "AsyncClient | None"; expected "AsyncClient"
+app/services/attack_surface.py|arg-type|Argument 2 to "probe_paths" has incompatible type "AsyncClient | None"; expected "AsyncClient"
+app/services/attack_surface.py|arg-type|Argument 3 to "fingerprint_services" has incompatible type "AsyncClient | None"; expected "AsyncClient"
+app/services/attack_surface.py|return-value|Incompatible return value type (got "str | int", expected "str | None")
+app/services/attack_surface.py|union-attr|Item "None" of "AsyncClient | None" has no attribute "aclose"
+app/services/billing_service.py|call-arg|Unexpected keyword argument "payment_method_types" for "create" of "Session"; did you mean "allowed_payment_method_types" or "excluded_payment_method_types"?
+app/services/cve_sources.py|misc|"BaseException" object is not iterable
+app/services/fuzz_engine.py|arg-type|Argument 2 to "get" of "AsyncClient" has incompatible type "**dict[str, float | bool | dict[str, str] | None]"; expected "Cookies | CookieJar | dict[str, str] | list[tuple[str, str]] | None"
+app/services/fuzz_engine.py|arg-type|Argument 2 to "get" of "AsyncClient" has incompatible type "**dict[str, float | bool | dict[str, str] | None]"; expected "Headers | Mapping[str, str] | Mapping[bytes, bytes] | Sequence[tuple[str, str]] | Sequence[tuple[bytes, bytes]] | None"
+app/services/fuzz_engine.py|arg-type|Argument 2 to "get" of "AsyncClient" has incompatible type "**dict[str, float | bool | dict[str, str] | None]"; expected "Mapping[str, Any] | None"
+app/services/fuzz_engine.py|arg-type|Argument 2 to "get" of "AsyncClient" has incompatible type "**dict[str, float | bool | dict[str, str] | None]"; expected "QueryParams | Mapping[str, str | int | float | bool | None | Sequence[str | int | float | bool | None]] | list[tuple[str, str | int | float | bool | None]] | tuple[tuple[str, str | int | float | bool | None], ...] | str | bytes | None"
+app/services/fuzz_engine.py|arg-type|Argument 2 to "get" of "AsyncClient" has incompatible type "**dict[str, float | bool | dict[str, str] | None]"; expected "bool | UseClientDefault"
+app/services/fuzz_engine.py|arg-type|Argument 2 to "get" of "AsyncClient" has incompatible type "**dict[str, float | bool | dict[str, str] | None]"; expected "float | tuple[float | None, float | None, float | None, float | None] | Timeout | None | UseClientDefault"
+app/services/fuzz_engine.py|arg-type|Argument 2 to "get" of "AsyncClient" has incompatible type "**dict[str, float | bool | dict[str, str] | None]"; expected "tuple[str | bytes, str | bytes] | Callable[[Request], Request] | Auth | UseClientDefault | None"
+app/services/fuzz_engine.py|arg-type|Argument 2 to "post" of "AsyncClient" has incompatible type "**dict[str, float | bool | dict[str, str] | None]"; expected "Cookies | CookieJar | dict[str, str] | list[tuple[str, str]] | None"
+app/services/fuzz_engine.py|arg-type|Argument 2 to "post" of "AsyncClient" has incompatible type "**dict[str, float | bool | dict[str, str] | None]"; expected "Headers | Mapping[str, str] | Mapping[bytes, bytes] | Sequence[tuple[str, str]] | Sequence[tuple[bytes, bytes]] | None"
+app/services/fuzz_engine.py|arg-type|Argument 2 to "post" of "AsyncClient" has incompatible type "**dict[str, float | bool | dict[str, str] | None]"; expected "Mapping[str, Any] | None"
+app/services/fuzz_engine.py|arg-type|Argument 2 to "post" of "AsyncClient" has incompatible type "**dict[str, float | bool | dict[str, str] | None]"; expected "Mapping[str, IO[bytes] | bytes | str | tuple[str | None, IO[bytes] | bytes | str] | tuple[str | None, IO[bytes] | bytes | str, str | None] | tuple[str | None, IO[bytes] | bytes | str, str | None, Mapping[str, str]]] | Sequence[tuple[str, IO[bytes] | bytes | str | tuple[str | None, IO[bytes] | bytes | str] | tuple[str | None, IO[bytes] | bytes | str, str | None] | tuple[str | None, IO[bytes] | bytes | str, str | None, Mapping[str, str]]]] | None"
+app/services/fuzz_engine.py|arg-type|Argument 2 to "post" of "AsyncClient" has incompatible type "**dict[str, float | bool | dict[str, str] | None]"; expected "QueryParams | Mapping[str, str | int | float | bool | None | Sequence[str | int | float | bool | None]] | list[tuple[str, str | int | float | bool | None]] | tuple[tuple[str, str | int | float | bool | None], ...] | str | bytes | None"
+app/services/fuzz_engine.py|arg-type|Argument 2 to "post" of "AsyncClient" has incompatible type "**dict[str, float | bool | dict[str, str] | None]"; expected "bool | UseClientDefault"
+app/services/fuzz_engine.py|arg-type|Argument 2 to "post" of "AsyncClient" has incompatible type "**dict[str, float | bool | dict[str, str] | None]"; expected "float | tuple[float | None, float | None, float | None, float | None] | Timeout | None | UseClientDefault"
+app/services/fuzz_engine.py|arg-type|Argument 2 to "post" of "AsyncClient" has incompatible type "**dict[str, float | bool | dict[str, str] | None]"; expected "str | bytes | Iterable[bytes] | AsyncIterable[bytes] | None"
+app/services/fuzz_engine.py|arg-type|Argument 2 to "post" of "AsyncClient" has incompatible type "**dict[str, float | bool | dict[str, str] | None]"; expected "tuple[str | bytes, str | bytes] | Callable[[Request], Request] | Auth | UseClientDefault"
+app/services/fuzz_engine.py|assignment|Incompatible types in assignment (expression has type "bytes", target has type "float | bool | dict[str, str] | None")
+app/services/fuzz_engine.py|misc|"BaseException" object is not iterable
+app/services/vuln_intel_service.py|no-any-return|Returning Any from function declared to return "dict[str, Any]"
+app/verification/cross_validator.py|arg-type|Argument 1 to "strptime" of "datetime" has incompatible type "str | tuple[tuple[tuple[str, str], ...], ...] | tuple[tuple[str, str], ...]"; expected "str"
+app/verification/cross_validator.py|no-any-return|Returning Any from function declared to return "Response | None"
+app/verification/cross_validator.py|no-any-return|Returning Any from function declared to return "VerificationResult"
+main.py|arg-type|Argument "target_host" to "auto_create_fix_tickets" has incompatible type "str | None"; expected "str"
+main.py|arg-type|Argument 1 to "_ssh_execute" has incompatible type "Any | None"; expected "str"
+main.py|arg-type|Argument 1 to "_touch_monitor_patrol" has incompatible type "Any | None"; expected "int"
+main.py|arg-type|Argument 1 to "_touch_monitor_patrol" has incompatible type "Any | None"; expected "int"
+main.py|arg-type|Argument 1 to "_write_patrol_alert" has incompatible type "Any | None"; expected "int"
+main.py|arg-type|Argument 1 to "abs" has incompatible type "Any | None"; expected "SupportsAbs[Any]"
+main.py|arg-type|Argument 1 to "abs" has incompatible type "Any | None"; expected "SupportsAbs[Any]"
+main.py|arg-type|Argument 1 to "add" of "set" has incompatible type "str | int"; expected "str"
+main.py|arg-type|Argument 1 to "append" of "list" has incompatible type "dict[Any, Any] | BaseException"; expected "dict[str, object]"
+main.py|arg-type|Argument 1 to "fetch_headers" has incompatible type "str | Any | None"; expected "str"
+main.py|arg-type|Argument 1 to "get_ssl_info" has incompatible type "str | None"; expected "str"
+main.py|arg-type|Argument 1 to "int" has incompatible type "Any | None"; expected "str | Buffer | SupportsInt | SupportsIndex | SupportsTrunc"
+main.py|arg-type|Argument 1 to "strptime" of "datetime" has incompatible type "str | Any | tuple[tuple[tuple[str, str], ...], ...] | tuple[tuple[str, str], ...]"; expected "str"
+main.py|arg-type|Argument 2 to "_ai_calculate_match_score" has incompatible type "Sequence[str]"; expected "list[Any]"
+main.py|arg-type|Argument 2 to "_ai_calculate_match_score" has incompatible type "Sequence[str]"; expected "list[Any]"
+main.py|arg-type|Argument 2 to "_write_patrol_alert" has incompatible type "Any | None"; expected "int"
+main.py|arg-type|Argument 3 to "_write_patrol_alert" has incompatible type "str | Any | None"; expected "str"
+main.py|arg-type|Argument 4 to "_ssh_execute" has incompatible type "Any | None"; expected "str"
+main.py|arg-type|Argument 4 to "generate_fixes" has incompatible type "str | None"; expected "str"
+main.py|assignment|Incompatible default for parameter "context" (default has type "None", parameter has type "dict[Any, Any]")
+main.py|assignment|Incompatible default for parameter "meta" (default has type "None", parameter has type "dict[Any, Any]")
+main.py|assignment|Incompatible types in assignment (expression has type "Sequence[str]", variable has type "str")
+main.py|assignment|Incompatible types in assignment (expression has type "bool", target has type "str")
+main.py|assignment|Incompatible types in assignment (expression has type "int", target has type "bool | None")
+main.py|assignment|Incompatible types in assignment (expression has type "int", target has type "str")
+main.py|assignment|Incompatible types in assignment (expression has type "int", target has type "str")
+main.py|assignment|Incompatible types in assignment (expression has type "int", target has type "str")
+main.py|assignment|Incompatible types in assignment (expression has type "int", target has type "str")
+main.py|assignment|Incompatible types in assignment (expression has type "list[Never]", variable has type "str")
+main.py|assignment|Incompatible types in assignment (expression has type "str | None", variable has type "str")
+main.py|assignment|Incompatible types in assignment (expression has type "str | bytes", variable has type "str")
+main.py|assignment|Incompatible types in assignment (expression has type "str | bytes", variable has type "str")
+main.py|assignment|Incompatible types in assignment (expression has type "str", variable has type "dict[Any, Any]")
+main.py|attr-defined|"DemoFullCycleRequest" has no attribute "reset_first"
+main.py|attr-defined|"DemoFullCycleRequest" has no attribute "reset_first"
+main.py|attr-defined|"Fernet" has no attribute "_signing_key"
+main.py|attr-defined|"list[dict[str, Any]]" has no attribute "get"
+main.py|attr-defined|"object" has no attribute "append"
+main.py|attr-defined|"object" has no attribute "append"
+main.py|attr-defined|"object" has no attribute "append"
+main.py|attr-defined|"object" has no attribute "append"
+main.py|attr-defined|"object" has no attribute "append"
+main.py|attr-defined|"object" has no attribute "append"
+main.py|attr-defined|"object" has no attribute "get"
+main.py|attr-defined|"object" has no attribute "get"
+main.py|attr-defined|"object" has no attribute "upper"
+main.py|attr-defined|"str" has no attribute "append"
+main.py|attr-defined|Module "src_scanner" has no attribute "analyze_security"
+main.py|call-arg|Unexpected keyword argument "verify" for "stream" of "AsyncClient"
+main.py|has-type|Cannot determine type of "router"
+main.py|has-type|Cannot determine type of "router"
+main.py|has-type|Cannot determine type of "router"
+main.py|has-type|Cannot determine type of "router"
+main.py|has-type|Cannot determine type of "router"
+main.py|has-type|Cannot determine type of "router"
+main.py|has-type|Cannot determine type of "router"
+main.py|list-item|List item 0 has incompatible type "Any | None"; expected "str"
+main.py|list-item|List item 0 has incompatible type "int"; expected "str"
+main.py|list-item|List item 1 has incompatible type "int"; expected "str"
+main.py|misc|Generator has incompatible item type "str | tuple[str, str] | Any"; expected "tuple[Any, Any]"
+main.py|misc|Generator has incompatible item type "str | tuple[str, str] | Any"; expected "tuple[Any, Any]"
+main.py|misc|List comprehension has incompatible type List[dict[Any, Any] | BaseException]; expected List[dict[Any, Any]]
+main.py|no-any-return|Returning Any from function declared to return "dict[Any, Any]"
+main.py|no-any-return|Returning Any from function declared to return "dict[Any, Any]"
+main.py|no-any-return|Returning Any from function declared to return "int"
+main.py|no-any-return|Returning Any from function declared to return "str"
+main.py|no-any-return|Returning Any from function declared to return "str"
+main.py|no-any-return|Returning Any from function declared to return "str"
+main.py|no-redef|Name "headers" already defined on line 3386
+main.py|operator|Unsupported left operand type for + ("object")
+main.py|operator|Unsupported operand types for * ("str" and "str")
+main.py|operator|Unsupported operand types for + ("object" and "int")
+main.py|operator|Unsupported operand types for + ("object" and "int")
+main.py|operator|Unsupported operand types for + ("object" and "int")
+main.py|operator|Unsupported operand types for + ("object" and "int")
+main.py|operator|Unsupported operand types for + ("object" and "int")
+main.py|operator|Unsupported operand types for < ("int" and "object")
+main.py|operator|Unsupported operand types for > ("int" and "None")
+main.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+main.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+main.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+main.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+main.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+main.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+main.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+main.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+main.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+main.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+main.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+main.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+main.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+main.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+main.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+main.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+main.py|return-value|Incompatible return value type (got "JSONResponse", expected "dict[Any, Any]")
+main.py|return-value|Incompatible return value type (got "None", expected "AsyncClient")
+main.py|return-value|Incompatible return value type (got "None", expected "dict[Any, Any]")
+main.py|return-value|Incompatible return value type (got "None", expected "dict[Any, Any]")
+main.py|return-value|Incompatible return value type (got "None", expected "dict[Any, Any]")
+main.py|return-value|Incompatible return value type (got "None", expected "dict[Any, Any]")
+main.py|return-value|Incompatible return value type (got "Response", expected "FileResponse")
+main.py|return-value|Incompatible return value type (got "Sequence[Collection[str]]", expected "list[dict[Any, Any]]")
+main.py|return-value|Incompatible return value type (got "Sequence[Collection[str]]", expected "list[dict[Any, Any]]")
+main.py|return-value|Incompatible return value type (got "Sequence[Collection[str]]", expected "str")
+main.py|return-value|Incompatible return value type (got "dict[str, object]", expected "dict[str, dict[Any, Any]]")
+main.py|return-value|Incompatible return value type (got "dict[str, object]", expected "dict[str, dict[Any, Any]]")
+main.py|return-value|Incompatible return value type (got "int | None", expected "int")
+main.py|return-value|Incompatible return value type (got "int | None", expected "int")
+main.py|return-value|Incompatible return value type (got "int | None", expected "int")
+main.py|return-value|Incompatible return value type (got "tuple[dict[str, str] | None, bool, str, str | None]", expected "tuple[dict[Any, Any], bool, str, str | None]")
+main.py|return-value|Incompatible return value type (got "tuple[dict[str, str] | None, bool, str, str | None]", expected "tuple[dict[Any, Any], bool, str, str | None]")
+main.py|str-bytes-safe|If x = b'abc' then f"{x}" or "{}".format(x) produces "b'abc'", not "abc". If this is desired behavior, use f"{x!r}" or "{!r}".format(x). Otherwise, decode the bytes
+main.py|str-bytes-safe|If x = b'abc' then f"{x}" or "{}".format(x) produces "b'abc'", not "abc". If this is desired behavior, use f"{x!r}" or "{!r}".format(x). Otherwise, decode the bytes
+main.py|union-attr|Item "BaseException" of "Response | BaseException" has no attribute "headers"
+main.py|union-attr|Item "BaseException" of "Response | BaseException" has no attribute "headers"
+main.py|union-attr|Item "BaseException" of "Response | BaseException" has no attribute "headers"
+main.py|union-attr|Item "BaseException" of "Response | BaseException" has no attribute "status_code"
+main.py|union-attr|Item "BaseException" of "Response | BaseException" has no attribute "status_code"
+main.py|union-attr|Item "BaseException" of "Response | BaseException" has no attribute "text"
+main.py|union-attr|Item "BaseException" of "Response | BaseException" has no attribute "text"
+main.py|union-attr|Item "None" of "Any | dict[Any, Any] | None" has no attribute "get"
+main.py|union-attr|Item "None" of "Any | dict[Any, Any] | None" has no attribute "get"
+main.py|union-attr|Item "None" of "dict[str, str | tuple[tuple[tuple[str, str], ...], ...] | tuple[tuple[str, str], ...]] | None" has no attribute "get"
+main.py|union-attr|Item "None" of "dict[str, str | tuple[tuple[tuple[str, str], ...], ...] | tuple[tuple[str, str], ...]] | None" has no attribute "get"
+main.py|union-attr|Item "None" of "dict[str, str | tuple[tuple[tuple[str, str], ...], ...] | tuple[tuple[str, str], ...]] | None" has no attribute "get"
+main.py|union-attr|Item "None" of "dict[str, str | tuple[tuple[tuple[str, str], ...], ...] | tuple[tuple[str, str], ...]] | None" has no attribute "get"
+main.py|var-annotated|Need type annotation for "all_examples" (hint: "all_examples: dict[<type>, <type>] = ...")
+main.py|var-annotated|Need type annotation for "recent_names" (hint: "recent_names: set[<type>] = ...")
+main.py|var-annotated|Need type annotation for "san"
+utils.py|return-value|Incompatible return value type (got "str | int", expected "str")

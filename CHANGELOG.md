@@ -1,5 +1,72 @@
 # 更新日志
 
+## [12.6.26] - 2026-12-14
+
+### 修复 - 12 处「调用了不存在的函数」，全是运行时炸弹
+
+给前端引入 ESLint 后第一轮就抓到 42 个 `no-undef`，逐条查证，其中 12 个在运行时真的会
+`ReferenceError`，而且都被外层 `try/catch` 或 `typeof` 判断掩盖成了「点了没反应」：
+
+| 位置 | 未定义的东西 | 后果 |
+| --- | --- | --- |
+| `home.js` `startScan()` / `showBatchScanModal()` | `isPublicDemoTarget()`、`url` | 未登录点扫描 → 抛错被吞，表现为「按钮没反应」 |
+| `home.js` 首页初始化 | `loadTrendChart()` | 只存在 `window.loadTrendChart`，裸调用必炸，趋势图一直空白 |
+| `home.js` `confirmVerification()` | `urlOverride` | 从 `startScanDirect` 抄来的参数，本函数里根本没有 |
+| `main.js` `showProfileTab()` | `renderScanHistory()` / `renderMonitorTargets()` | 「扫描历史」「监控目标」两个 tab 内容区永远为空 |
+| `main.js` 主题切换 | `updateThemeIcon()` | 切主题抛错（函数定义在另一作用域，只挂了 window） |
+| `main.js` 启动 | `updateProfileStats()` | 被 try/catch 吞掉，个人中心统计从不更新 |
+| `profile.js` 注册/改密失败分支 | `friendlyError()` | 错误提示本身再炸一次，用户看到的是空白 |
+| `api.js` | `__API_BASE__` | vite define 注入的构建期常量，需在 lint globals 里声明（非 bug） |
+
+补实现：`isPublicDemoTarget` 与后端 `main.py` 的 `_FREE_TRIAL_HOSTS` 对齐（example.com /
+iana.org / httpbin.org / testphp.vulnweb.com），跨模块调用统一走 `window.xxx` 并保留
+`typeof === 'function'` 判断。
+
+### 删除 - `frontend/src/pages/fixer.js`（411 行死代码）
+
+没有任何文件 import 它，而它自己又没 import `escapeHtml` / `showToast`
+（同一个文件里用了 21 次），一旦被加载就必炸。7 个导出函数在 `main.js` 里全都有实现
+（`loadSampleConfig` / `clearFixer` / `analyzeFixer` / `copyFixerResult` / `copyFixedConfig` /
+`downloadNginxConfig` / `downloadRepairReport`），确认是重构残留。
+
+### 修复 - `static/` 前端产物与 `frontend/dist` 不同步
+
+`dist` 不入库、`static` 入库，`main.py` 优先用 `dist` 再退 `static`，Docker 镜像用的却是
+`static`。12.6.25 改完前端只跑了 `npm run build`，忘了同步 —— 检查脚本一加上就抓到：
+`dist` 引用 `index-CtDRRpuT.js`，`static` 还停在 `index-DLW0xdqB.js`。已同步，并加了
+`scripts/check_static_sync.py`（校验引用存在性、与 dist 清单一致、无孤儿残留，`--fix` 可自动同步）。
+
+### CI 覆盖率补齐（15 条缺口全部落地）
+
+过去 CI 是「绿得没意义」：前端 19 个测试文件只跑 1 个、mypy/bandit 都带 `|| true`、
+覆盖率门槛从不触发、产物不同步没人管、发布与 CI 完全解耦。
+
+**硬门槛（会拦）**
+- ruff 从 `app/ + scripts/` 扩到全仓（`main.py` 上万行原来没护栏），顺手清掉 3 处真实 F 级问题
+- mypy 改成**棘轮**（`scripts/mypy_gate.py` + `.github/mypy-baseline.txt`）：251 条存量钉成基线，
+  新增一条就红，`--update` 才允许收紧
+- bandit 从 `|| true` 改成真的拦：14 条 Medium/High 逐条处理 —— 1 个 High（`verify=False`）
+  参数化并写明理由，靶场故意的 SQL 拼接加 `nosec` 说明，其余是字符串比对误报
+- pytest 加 `--cov`，`fail_under = 45` 从装饰变成真门槛（实测 69%）
+- 前端加 ESLint（只抓会真出错的规则，`--max-warnings 101` 棘轮）
+- 前端测试去掉文件过滤：3 个用例 → **170 个**
+- 加 `check_static_sync.py`（本次立刻抓到真实不同步）
+- 发布前强制查该 commit 的 CI 结论（`release.yml` 轮询，20 分钟超时；`skip_ci_gate` 需显式勾选）
+
+**新增覆盖**
+- `windows-backend-tests`：在 Windows 上跑全量后端用例 —— `ctypes.windll`、注册表代理、
+  反斜杠路径、文件锁这些分支在 ubuntu 上根本不执行，而产品只在 Windows 上发
+- `python-compat`：3.12 / 3.13 跑核心子集（打包用 3.12、开发机 3.13，原来只测 3.11）
+- `cargo clippy -D warnings` + `cargo test`：Rust 侧此前零检查
+- Docker job 从「只 build」变成「build + run + 打 `/health/live`、`/health/ready`、`/health/version`
+  + 校验首页返回的是前端 HTML + trivy 扫有修复方案的 CRITICAL」
+- 36 项动作矩阵进 CI（`windows-installer-download-verify`：装 artifact 包 → 跑矩阵 → 卸载）
+- nightly 加全量用例、`-m network` 独立 job（对方站点抖动不阻塞）、`--count=3` + `-n 4` 重复跑抓 flaky
+
+**测试口径**
+- 两条扫 `demo.testfire.net` 的用例打上 `@pytest.mark.network`，push 时 `-m "not network"` 排除，
+  nightly 单独跑。本机全量：**1719 passed / 4 skipped / 2 deselected**，覆盖率 69%。
+
 ## [12.6.25] - 2026-12-14
 
 ### 修复 - 反馈被静默丢弃，界面却报「已记录」

@@ -175,7 +175,7 @@ class TemplateEngine:
             if "__" in expr:
                 return "TemplateSyntaxError: unsafe expression"
             try:
-                return str(eval(expr, {"__builtins__": {}}, dict(context)))  # noqa: S307
+                return str(eval(expr, {"__builtins__": {}}, dict(context)))  # noqa: S307  # nosec B307 - 靶场故意暴露模板注入
             except Exception as exc:  # 模板错误要回显，这是靶场的一部分
                 return f"TemplateError: {type(exc).__name__}: {exc}"
 

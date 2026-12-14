@@ -169,7 +169,7 @@ def validate_production_config(settings: AppSettings) -> None:
 
     if not settings.database_url:
         normalized_db_dir = (settings.db_dir or "").strip()
-        if normalized_db_dir in {"/tmp", "/var/tmp", "/dev/shm"}:
+        if normalized_db_dir in {"/tmp", "/var/tmp", "/dev/shm"}:  # nosec B108 - 这是临时目录黑名单本身
             raise RuntimeError("生产环境不能使用临时目录作为 DB_DIR。")
 
     if os.environ.get("DISABLE_API_DOCS", "").strip().lower() not in {"1", "true", "yes"}:

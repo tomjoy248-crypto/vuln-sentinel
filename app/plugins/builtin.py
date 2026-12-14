@@ -1437,7 +1437,7 @@ class OAuthSurfaceDetector(BaseVulnDetector):
                     normalized.startswith("http://")
                     or "localhost" in normalized
                     or "127.0.0.1" in normalized
-                    or "0.0.0.0" in normalized
+                    or "0.0.0.0" in normalized  # nosec B104 - 字符串匹配，不是监听
                 ) and target not in insecure_redirects:
                     insecure_redirects.append(target)
                 if "*" in normalized and target not in wildcard_redirects:

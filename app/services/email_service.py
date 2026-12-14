@@ -82,13 +82,13 @@ def get_email_delivery_logs(
             params.append(status)
         where = "WHERE " + " AND ".join(conditions) if conditions else ""
         params.extend([limit, offset])
-        rows = conn.execute(
-            f"""SELECT id, email_type, recipient_masked, subject, status,
-                       error_message, request_id, created_at
-                FROM email_delivery_logs {where}
-                ORDER BY created_at DESC LIMIT ? OFFSET ?""",
-            params,
-        ).fetchall()
+        query = (
+            "SELECT id, email_type, recipient_masked, subject, status,"
+            " error_message, request_id, created_at"
+            " FROM email_delivery_logs " + where  # nosec B608 - where 只由固定子句与 ? 占位符拼成，值全部走参数
+            + " ORDER BY created_at DESC LIMIT ? OFFSET ?"
+        )
+        rows = conn.execute(query, params).fetchall()
         return [dict(row) for row in rows]
     finally:
         conn.close()

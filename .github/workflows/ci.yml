@@ -6,9 +6,17 @@ on:
   pull_request:
     branches: [main, master, develop]
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUNBUFFERED: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+
 jobs:
   python-quality:
-    name: Python Lint & Tests
+    name: Python Lint & Tests (3.11)
     runs-on: ubuntu-latest
 
     steps:
@@ -24,23 +32,27 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          # mypy 为可选检查工具，单独安装
+          # mypy / pip-audit 只在 CI 用，不进运行期依赖
           pip install mypy
 
       - name: Run ruff lint
-        run: |
-          ruff check app/ --select E9,F --output-format=concise
-          # 验收/打包脚本也查一遍：搬目录、改 import 之后最容易留下未定义名
-          ruff check scripts/ --select E9,F --output-format=concise
+        # 扫全仓（pyproject 的 exclude 已排掉 node_modules / static / dist）。
+        # 原先只扫 app/ 与 scripts/，根目录的 main.py（上万行）和 tests/ 没有护栏。
+        run: ruff check . --select E9,F --output-format=concise
 
-      - name: Run mypy type checking
-        run: python -m mypy app/ --ignore-missing-imports || true
+      - name: Run mypy type checking (ratchet)
+        # 存量 251 条钉成基线，只准降不准升。原先 `|| true` 让它永远绿 = 等于没检查。
+        run: python scripts/mypy_gate.py
 
       - name: Run bandit security scan
-        run: bandit -r app/ -c pyproject.toml || true
+        # -ll 只看 Medium 及以上：High 必须为 0，Medium 也都逐条处理过（靶场故意保留的
+        # SQL 拼接 / verify=False 都带了 nosec + 理由）。原先 `|| true` 等于没扫。
+        run: bandit -r app/ -c pyproject.toml -ll
 
-      - name: Run tests
-        run: pytest -q
+      - name: Run tests with coverage gate
+        # -m "not network"：3 条打 demo.testfire.net 的用例标了 network，别人家站点抖动
+        # 不该让代码背红叉；它们由 nightly 单独跑。覆盖率门槛 45% 在 pyproject 里。
+        run: pytest -q -m "not network" --cov --cov-report=term
 
       - name: Security baseline check
         run: python scripts/security_baseline_check.py
@@ -54,8 +66,63 @@ jobs:
           pip install pip-audit
           python scripts/dependency_security_scan.py
 
+  python-compat:
+    name: Python ${{ matrix.python-version }} Compat
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 打包用 3.12、开发机 3.13，CI 只测 3.11 —— 版本差异（语法、库行为）没人看。
+        # 这里跑核心子集而不是全量：抓兼容性回归够用，且不把 CI 时间翻三倍。
+        python-version: ["3.12", "3.13"]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run core test subset
+        run: |
+          pytest -q -m "not network" \
+            tests/test_main.py \
+            tests/test_main_endpoints.py \
+            tests/test_net_egress.py \
+            tests/test_version_consistency.py
+
+  windows-backend-tests:
+    name: Windows Backend Tests
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run full test suite on Windows
+        # ubuntu 上跑不到 ctypes.windll / 注册表代理 / 反斜杠路径 / 文件锁这些分支，
+        # 而产品只在 Windows 上发。原先这类代码唯一的验证就是打包后的 ps1 冒烟。
+        run: pytest -q -m "not network"
+
   frontend-build:
-    name: Frontend Build & Audit
+    name: Frontend Lint, Tests & Build
     runs-on: ubuntu-latest
 
     steps:
@@ -77,9 +144,27 @@ jobs:
         working-directory: frontend
         run: npm audit --audit-level=moderate
 
+      - name: Lint frontend
+        # 之前前端没有任何静态检查。no-undef 一开就抓到 12 个裸调未定义函数
+        # （isPublicDemoTarget / friendlyError / updateThemeIcon / renderScanHistory …），
+        # 每一个都是运行到就 ReferenceError。max-warnings 是棘轮，只准降不准升。
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Run frontend tests
+        # 原先只跑 src/templates.test.js 一个文件（3 个用例），另外 167 个从不执行。
+        working-directory: frontend
+        run: npm test
+
       - name: Build frontend
         working-directory: frontend
         run: npm run build
+
+      - name: Verify static/ matches frontend/dist
+        # dist 不入库、static 入库，main.py 优先用 dist 再退 static，Docker 镜像用的是
+        # static。改完前端忘了同步 → CI 全绿但线上还是旧 bundle。这个检查一加上就
+        # 抓到过一次真实不同步（dist CtDRRpuT vs static DLW0xdqB）。
+        run: python scripts/check_static_sync.py
 
   windows-desktop-smoke:
     name: Windows Desktop Smoke
@@ -120,6 +205,8 @@ jobs:
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -139,11 +226,19 @@ jobs:
 
       - name: Run frontend tests
         working-directory: frontend
-        run: npm test -- --run src/templates.test.js
+        run: npm test
 
       - name: Build frontend bundle
         working-directory: frontend
         run: npm run build
+
+      - name: Clippy desktop shell
+        # Rust 侧零检查：没有 clippy、没有 cargo test。shell 负责 sidecar 拉起、单实例、
+        # 窗口与升级，出问题只在打包版复现，本地看不到。
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Run Rust unit tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
 
       - name: Build desktop backend
         run: cargo build --release --manifest-path src-tauri/Cargo.toml
@@ -179,7 +274,7 @@ jobs:
           retention-days: 14
 
   docker-build:
-    name: Docker Build
+    name: Docker Build & Runtime Health
     runs-on: ubuntu-latest
     needs: [python-quality, frontend-build]
 
@@ -195,16 +290,65 @@ jobs:
         with:
           context: .
           push: false
-          tags: vuln-sentinel:latest
+          load: true
+          tags: vuln-sentinel:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Run container and probe health endpoints
+        # 原先只 build 不 run：镜像能构建但起不来（缺依赖、静态目录没覆盖、
+        # 非 root 用户没权限写 /data）这类问题 CI 一概看不到。
+        run: |
+          docker run -d --name vs-ci -p 18000:8000 \
+            -e JWT_SECRET=ci-smoke-secret-0123456789abcdef \
+            -e ADMIN_SETUP_TOKEN=ci-smoke-admin-token \
+            vuln-sentinel:ci
+          ok=0
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:18000/health/live >/dev/null 2>&1; then ok=1; break; fi
+            sleep 3
+          done
+          if [ "$ok" != "1" ]; then
+            echo "::error::容器 120 秒内未就绪"
+            docker logs vs-ci || true
+            docker rm -f vs-ci || true
+            exit 1
+          fi
+          echo "--- /health/live ---";    curl -fsS http://127.0.0.1:18000/health/live
+          echo "--- /health/ready ---";   curl -fsS http://127.0.0.1:18000/health/ready
+          echo "--- /health/version ---"; curl -fsS http://127.0.0.1:18000/health/version
+          echo "--- 首页（应返回构建后的前端，而不是目录列表）---"
+          INDEX=$(curl -fsS http://127.0.0.1:18000/)
+          echo "$INDEX" | head -c 300; echo
+          echo "$INDEX" | grep -qi '<div id="app"\|<script' || { echo "::error::首页没有返回前端 HTML，static 覆盖可能失效"; exit 1; }
+          docker rm -f vs-ci
+
+      - name: Scan image for fixable vulnerabilities
+        # 只阻塞「有修复方案的 CRITICAL」：基础镜像里未修复的 CRITICAL 天天有，
+        # 全阻塞等于让 CI 永久红，那又变回装饰。
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: vuln-sentinel:ci
+          format: table
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
   windows-installer-download-verify:
-    name: Verify Windows Installer Artifact Download
+    name: Verify Packaged Installer & Action Matrix
     runs-on: windows-latest
     needs: windows-desktop-smoke
+    timeout-minutes: 45
 
     steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
       - name: Download installer artifact
         uses: actions/download-artifact@v5
         with:
@@ -230,3 +374,46 @@ jobs:
           path: downloaded-installer/verification.txt
           if-no-files-found: error
           retention-days: 14
+
+      - name: Install packaged app silently
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem downloaded-installer -Filter '*setup.exe' | Select-Object -First 1
+          $proc = Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait -PassThru
+          Write-Host "installer exit code: $($proc.ExitCode)"
+          $desktop = Join-Path $env:LOCALAPPDATA 'Vuln Sentinel\vuln-sentinel-desktop.exe'
+          $backend = Join-Path $env:LOCALAPPDATA 'Vuln Sentinel\_up_\runtime\backend-dist\vuln-sentinel-backend.exe'
+          if (-not (Test-Path $desktop)) { throw "desktop exe missing after install: $desktop" }
+          if (-not (Test-Path $backend)) { throw "backend sidecar missing after install: $backend" }
+          Write-Host "installed: $desktop"
+
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install requests websocket-client
+
+      - name: Run 36-action smoke matrix against packaged app
+        # 这是唯一覆盖「按钮级 401 分支」的回归：12.6.25 那个「反馈失败却提示成功」
+        # 就是它抓到的。之前完全靠人工在开发机上跑。
+        env:
+          VS_SMOKE_WARM_TARGET: https://example.com/
+        run: python scripts/smoke_action_401_full.py
+
+      - name: Upload matrix log
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: action-matrix-log
+          path: |
+            action-matrix.log
+            *.log
+          retention-days: 14
+          if-no-files-found: warn
+
+      - name: Uninstall packaged app
+        if: always()
+        shell: pwsh
+        run: |
+          $uninstaller = Join-Path $env:LOCALAPPDATA 'Vuln Sentinel\uninstall.exe'
+          if (Test-Path $uninstaller) { Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait }
+          Get-Process -Name 'vuln-sentinel-*' -ErrorAction SilentlyContinue | Stop-Process -Force

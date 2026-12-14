@@ -79,7 +79,9 @@ async def api_admin_users(
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
     conn = get_db()
     try:
-        total = conn.execute("SELECT COUNT(*) FROM users" + where, params).fetchone()[0]
+        total = conn.execute(
+            "SELECT COUNT(*) FROM users" + where, params  # nosec B608 - where 只由固定子句与 ? 占位符拼成，值全部走参数
+        ).fetchone()[0]
         rows = conn.execute(
             "SELECT id, username, email, phone, phone_verified, role, system_role, team_id, credits, is_active, created_at "
             + "FROM users" + where + " ORDER BY id DESC LIMIT ? OFFSET ?",

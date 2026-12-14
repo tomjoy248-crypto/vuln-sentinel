@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 from dataclasses import dataclass, field
 from typing import Any
@@ -245,7 +246,12 @@ async def run_attack_surface(url: str, client: httpx.AsyncClient | None = None) 
 
     owns_client = client is None
     if owns_client:
-        client = httpx.AsyncClient(verify=False, headers={"User-Agent": "VulnSentinel-Surface/1.0"})
+        # 攻击面测绘要能测到自签名 / 过期 / 域名不匹配的目标（这类目标本身就是发现项），
+        # 因此默认跳过证书校验。客户端只做只读探测（HEAD/GET 路径枚举），不带任何凭据，
+        # 响应体仅用于判定可达性与指纹，不作为可信输入参与决策。
+        # 需要严格校验的环境设 VS_SURFACE_VERIFY_TLS=1。
+        _verify = os.environ.get("VS_SURFACE_VERIFY_TLS", "").strip().lower() in {"1", "true", "yes"}
+        client = httpx.AsyncClient(verify=_verify, headers={"User-Agent": "VulnSentinel-Surface/1.0"})  # nosec B501
 
     try:
         domain = _root_domain(host)

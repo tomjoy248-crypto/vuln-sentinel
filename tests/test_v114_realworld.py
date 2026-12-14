@@ -2,6 +2,8 @@
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 
@@ -36,6 +38,7 @@ def test_simulate_fix_generates_nginx_config():
     assert "server_tokens" in nginx or "Server" in nginx, f"缺少 Server 修复: {nginx[:200]}"
 
 
+@pytest.mark.network
 def test_scan_real_vuln_site_has_findings():
     """扫描真实漏洞站 demo.testfire.net（Altoro Mutual）必须能扫出问题"""
     from fastapi.testclient import TestClient
@@ -45,7 +48,6 @@ def test_scan_real_vuln_site_has_findings():
     # 先登录
     login = client.post("/api/login", json={"username": "demo", "password": "demo123"})
     if login.status_code != 200:
-        import pytest
         pytest.skip("demo 账号未注册")
     token = login.json().get("token")
     headers = {"Authorization": f"Bearer {token}"}
@@ -63,6 +65,7 @@ def test_scan_real_vuln_site_has_findings():
     assert len(d.get("findings", [])) >= 3, f"预期至少 3 个问题，实际 {len(d.get('findings', []))}"
 
 
+@pytest.mark.network
 def test_real_vuln_site_findings_have_actionable_fix():
     """扫描出的每个问题必须有可执行的修复代码（fix 字段）"""
     from fastapi.testclient import TestClient
@@ -71,7 +74,6 @@ def test_real_vuln_site_findings_have_actionable_fix():
     client = TestClient(app)
     login = client.post("/api/login", json={"username": "demo", "password": "demo123"})
     if login.status_code != 200:
-        import pytest
         pytest.skip("demo 账号未注册")
     token = login.json().get("token")
     headers = {"Authorization": f"Bearer {token}"}
