@@ -41,10 +41,21 @@ iana.org / httpbin.org / testphp.vulnweb.com），跨模块调用统一走 `wind
 过去 CI 是「绿得没意义」：前端 19 个测试文件只跑 1 个、mypy/bandit 都带 `|| true`、
 覆盖率门槛从不触发、产物不同步没人管、发布与 CI 完全解耦。
 
+补齐过程中，新门槛又连续挖出 **6 个真缺陷**（都是「本地看着好、换环境就废」的类型）：
+
+| # | 缺陷 | 为什么之前看不见 |
+| --- | --- | --- |
+| 1 | `init_db()` 从不 `commit()`，SQLite 关闭时回滚 —— `SEED_DEMO_USER` 从未生效 | 日志打着「Seeded demo user」，表其实是空的；本机靠某个测试走 API 注册过才蒙对 |
+| 2 | Docker 镜像 `sh: gunicorn: not found`，**根本起不来** | Dockerfile 里 `pip install --user` 是 root 装的，PATH 指向另一个用户目录；CI 只 build 不 run |
+| 3 | 无中文字体的机器导出的 PDF，中文全部不可见/不可提取 | 本机装了 simhei.ttf，Windows Server 上只有 simsun.ttc 与 simsunb.ttf（能注册、提取为空） |
+| 4 | 两条 PDF 验收用例在无 pdfminer 时 `return`，属于**假通过** | 一直以来都是绿的，实际上一次都没执行过 |
+| 5 | 21 个用例隐式依赖 `demo` 账号，靠文件字母序先注册才过 | 全量跑碰巧对，单跑任一文件就 401 |
+| 6 | `pages/fixer.js` 411 行死代码，自身缺 import，被加载就炸 | 没人 import 它，所以永远炸不了 |
+
 **硬门槛（会拦）**
 - ruff 从 `app/ + scripts/` 扩到全仓（`main.py` 上万行原来没护栏），顺手清掉 3 处真实 F 级问题
 - mypy 改成**棘轮**（`scripts/mypy_gate.py` + `.github/mypy-baseline.txt`）：251 条存量钉成基线，
-  新增一条就红，`--update` 才允许收紧
+  新增一条就红，`--update` 才允许收紧（签名会归一化消息里的行号，避免无关改动误报）
 - bandit 从 `|| true` 改成真的拦：14 条 Medium/High 逐条处理 —— 1 个 High（`verify=False`）
   参数化并写明理由，靶场故意的 SQL 拼接加 `nosec` 说明，其余是字符串比对误报
 - pytest 加 `--cov`，`fail_under = 45` 从装饰变成真门槛（实测 69%）
@@ -60,7 +71,8 @@ iana.org / httpbin.org / testphp.vulnweb.com），跨模块调用统一走 `wind
 - `cargo clippy -D warnings` + `cargo test`：Rust 侧此前零检查
 - Docker job 从「只 build」变成「build + run + 打 `/health/live`、`/health/ready`、`/health/version`
   + 校验首页返回的是前端 HTML + trivy 扫有修复方案的 CRITICAL」
-- 36 项动作矩阵进 CI（`windows-installer-download-verify`：装 artifact 包 → 跑矩阵 → 卸载）
+- 36 项动作矩阵进 CI：托管 runner 没有交互式桌面，WebView2/CDP 起不来，识别到后
+  如实 `::warning::` 跳过（不假装通过），日常仍靠本机 `verify_release.py`
 - nightly 加全量用例、`-m network` 独立 job（对方站点抖动不阻塞）、`--count=3` + `-n 4` 重复跑抓 flaky
 
 **测试口径**
